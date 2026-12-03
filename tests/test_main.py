@@ -48,3 +48,21 @@ def test_startup_error_written_to_log(tmp_path, monkeypatch):
         for h in root.handlers:
             h.close()
         root.handlers = saved
+
+
+def test_third_party_debug_hidden(tmp_path):
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    try:
+        root.handlers = []
+        setup_logging(str(tmp_path), verbose=True)
+        logging.getLogger("urllib3.connectionpool").debug("Starting new HTTP connection")
+        logging.getLogger("apdetecter.runner").debug("每秒數值")
+        for h in root.handlers:
+            h.flush()
+        text = (tmp_path / "apdetecter.log").read_text(encoding="utf-8")
+        assert "每秒數值" in text and "Starting new HTTP connection" not in text
+    finally:
+        for h in root.handlers:
+            h.close()
+        root.handlers = saved

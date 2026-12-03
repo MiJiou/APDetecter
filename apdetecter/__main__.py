@@ -29,6 +29,9 @@ def setup_logging(log_dir: str | None, verbose: bool, console_level: int | None 
     """verbose：每秒的檢查數值也記錄（DEBUG）。沒有視窗（pythonw）時只寫檔案。"""
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    # 第三方套件（網路連線、Tesseract、WebSocket、圖片）的內部訊息對使用者沒用，只顯示警告以上
+    for noisy in ("urllib3", "requests", "pytesseract", "websocket", "PIL"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
     if sys.stdout is not None:  # pythonw 沒有視窗，sys.stdout 是 None
         sh = logging.StreamHandler(sys.stdout)
