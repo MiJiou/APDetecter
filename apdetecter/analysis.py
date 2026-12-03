@@ -239,8 +239,14 @@ class Analysis:
 
 
 class Analyzer:
-    def __init__(self, cfg: ChecksConfig, base_dir: Path | None = None):
+    def __init__(self, cfg: ChecksConfig, base_dir: Path | None = None, text_detector=None):
         self.cfg = cfg
+        self.text = text_detector
+        if self.text is None and cfg.ocr_enabled:
+            from .ocr import TextDetector
+
+            self.text = TextDetector(cfg.ocr_pattern, cfg.ocr_region, cfg.ocr_interval_s, cfg.ocr_width,
+                                     cfg.ocr_text_threshold, cfg.tesseract_cmd)
         base = base_dir or Path.cwd()
         slate_dir = Path(cfg.slate_dir)
         self.slates = load_slates(slate_dir if slate_dir.is_absolute() else base / slate_dir)
@@ -307,5 +313,13 @@ class Analyzer:
         else:
             res.checks["logo_present"] = False
             res.checks["logo_missing"] = False
+
+        if self.text is not None:
+            found, matched = self.text.detect(sample.image)
+            res.checks["text"] = found
+            if matched:
+                res.metrics["text"] = matched
+        else:
+            res.checks["text"] = False
 
         return res

@@ -23,6 +23,7 @@ DeckLink Duo 2 (SDI) ──> vMix / OBS（AP 輸入）
 | `frozen` + `silent` | 畫面凍結在最後一格而且沒聲音（SDI 斷線常見） | 8 秒 |
 | `slate` | 畫面跟 `references/slates/` 裡的結束卡／彩條相似 | 2 秒 |
 | `logo_present` | 左上角出現 AP 標誌（AP 正常畫面沒有，結束卡才有） | 2 秒（要先擷取標誌才會啟用） |
+| `text` | 讀到 AP 結束卡的固定字樣（LIVE CHOICE、Coming Up、PLEASE MONITOR…） | 2 秒（要安裝 Tesseract 並開啟 `ocr_enabled`） |
 | `frozen` | 畫面長時間不動 | 30 秒 |
 | `source_error` | 讀不到 AP 輸入（vMix／OBS 沒回應、輸入名稱錯） | 5 秒 |
 
@@ -44,6 +45,17 @@ DeckLink Duo 2 (SDI) ──> vMix / OBS（AP 輸入）
    ```
 
 3. 複製 `config.example.yaml`：OBS 用的存成 `config.yaml`，vMix 用的存成 `config-vmix.yaml`（裡面的 `target` 改成 `vmix`）。
+4. **讀字功能（建議）**：安裝 Tesseract OCR 的 Windows 版。常用的是 UB Mannheim 提供的安裝檔，
+   請到 Tesseract 官方 GitHub 的說明頁找下載連結，安裝時保留英文語言檔即可。
+   裝好後在設定檔填上路徑並開啟：
+
+   ```yaml
+   checks:
+     ocr_enabled: true
+     tesseract_cmd: 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+   ```
+
+   啟動時如果找不到 Tesseract，程式會直接告訴你，不會默默失效。
 
 ### OBS 端設定
 
@@ -145,6 +157,20 @@ AP 沒有直播時會送出黑底白字的結束卡（左上 AP 標誌、右上 
 只靠 `slate` 的話，**文字不同的卡**（例如 "LIVE COVERAGE HAS ENDED"）相似度只在門檻邊緣（約 0.12），要每種各存一張；
 `logo_present` 沒有這個問題。
 
+### 讀字（OCR）實測
+
+| 畫面 | 讀到的字 | 判斷 |
+|---|---|---|
+| 「Coming Up」結束卡 | `Coming Up` | 切 |
+| 「PLEASE MONITOR」結束卡（222 像素小圖） | `PLEASE MONITOR` | 切 |
+| 真實地圖畫面、範例地圖畫面 | 只有雜訊 | 不切 |
+
+小圖上的「Live Choice」會被讀成「Lrve Chorce」，所以預設規則會同時認好幾組字：
+`LIVE CHOICE`、`COMING UP`、`PLEASE MONITOR`、`UPCOMING LIVE`、`AP.ORG/LIVE`，任一組讀到就算。
+讀一次約 0.2～0.4 秒，所以預設每 2 秒讀一次（`ocr_interval_s`）。
+
+**讀字和標誌偵測建議兩個都開**：兩者原理不同，一個漏掉另一個還能接住。
+
 ### 標誌偵測怎麼避免誤判
 
 AP 不同版型的卡，標誌大小和位置不一樣（實測「PLEASE MONITOR」卡與「Coming Up」卡差了將近一倍），
@@ -155,6 +181,10 @@ AP 不同版型的卡，標誌大小和位置不一樣（實測「PLEASE MONITOR
 - **周圍是黑底**：亮度 ≤ `logo_max_surround_luma`（實測結束卡 0～10，正常畫面 95 以上）
 
 log 裡的 `logo_raw` 是只看形狀的分數，`logo_score` 是通過驗證後的分數，實際判斷看後者。
+
+## OBS 也可以改用外掛
+
+OBS 那台如果想用圖形介面設定、不跑本程式，請看 [docs/obs-advanced-scene-switcher.md](docs/obs-advanced-scene-switcher.md)。
 
 ## 已知限制
 

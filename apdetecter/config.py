@@ -20,8 +20,8 @@ class OBSConfig:
     ap_scene: str = "AP"
     # 異常時要切過去的備援場景
     fallback_scene: str = "備援"
-    # 截圖寬度（越小越省資源，320 已足夠判斷）
-    screenshot_width: int = 320
+    # 截圖寬度（讀字需要夠清楚，1280 是畫質與負擔的平衡點）
+    screenshot_width: int = 1280
 
 
 @dataclass
@@ -63,6 +63,14 @@ class ChecksConfig:
     # 驗證：標誌本身要接近黑白（彩度 0～255），周圍要是黑底（亮度 0～255）；設 255 等於不驗證
     logo_max_saturation: float = 40.0
     logo_max_surround_luma: float = 50.0
+    # 讀字（OCR，需要安裝 Tesseract）：畫面上出現 AP 結束卡的固定字樣就判定
+    ocr_enabled: bool = False
+    ocr_pattern: str = r"LIVE\s*CHOICE|COMING\s*UP|PLEASE\s*MONITOR|UPCOMING\s*LIVE|AP\.ORG/LIVE"
+    ocr_region: list[float] = field(default_factory=lambda: [0.0, 0.0, 1.0, 1.0])
+    ocr_interval_s: float = 2.0   # 每幾秒讀一次（讀一次約 0.2～0.4 秒 CPU）
+    ocr_width: int = 1280         # 讀字前把畫面縮放成這個寬度
+    ocr_text_threshold: int = 110 # 亮度高於此值視為白字
+    tesseract_cmd: str = ""       # Windows 例：C:\Program Files\Tesseract-OCR\tesseract.exe
 
 
 @dataclass
@@ -80,6 +88,7 @@ def _default_rules() -> list[Rule]:
         Rule("畫面凍結且靜音", ["frozen", "silent"], 8),
         Rule("出現結束卡／彩條", ["slate"], 2),
         Rule("出現 AP 標誌（結束卡）", ["logo_present"], 2),
+        Rule("出現 AP 結束卡文字", ["text"], 2),
         Rule("畫面長時間凍結", ["frozen"], 30),
         Rule("讀不到 AP 輸入", ["source_error"], 5),
     ]
@@ -123,7 +132,7 @@ class Config:
     notify: NotifyConfig = field(default_factory=NotifyConfig)
 
 
-KNOWN_CHECKS = {"black", "frozen", "silent", "slate", "logo_present", "logo_missing", "source_error"}
+KNOWN_CHECKS = {"black", "frozen", "silent", "slate", "logo_present", "logo_missing", "text", "source_error"}
 
 
 def _build(cls: type, data: dict[str, Any] | None, path: str) -> Any:
@@ -171,5 +180,14 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"規則「{rule.name}」的秒數不能是負的")
     if cfg.behavior.poll_interval_s <= 0:
         raise ValueError("behavior.poll_interval_s 必須大於 0")
+    if len(cfg.checks.ocr_region) != 4:
+        raise ValueError("checks.ocr_region 必須是 [x, y, w, h] 四個數字")
+    if cfg.checks.ocr_enabled:
+        import re
+
+        try:
+            re.compile(cfg.checks.ocr_pattern)
+        except re.error as exc:
+            raise ValueError(f"checks.ocr_pattern 不是正確的正規表示式：{exc}") from exc
     if len(cfg.checks.logo_region) != 4:
         raise ValueError("checks.logo_region 必須是 [x, y, w, h] 四個數字")

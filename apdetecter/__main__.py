@@ -91,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_capture(args)
 
     cfg = load_config(args.config)
+    try:
+        Analyzer(cfg.checks)  # 先檢查參考圖、OCR 是否就緒，有問題就在啟動時講清楚
+    except Exception as exc:  # noqa: BLE001
+        print(f"啟動失敗：{exc}")
+        return 1
     if args.cmd == "monitor":
         setup_logging(None, verbose=True)
         runner = Runner(cfg, make_adapter(cfg), Analyzer(cfg.checks), monitor_only=True)
