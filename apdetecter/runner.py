@@ -10,7 +10,7 @@ from typing import Callable
 
 import requests
 
-from .adapters.base import Adapter
+from .adapters.base import Adapter, Feed
 from .analysis import Analysis, Analyzer, Sample
 from .config import Config
 from .detector import Action, Detector, Event, State
@@ -41,11 +41,13 @@ def format_metrics(a: Analysis) -> str:
 
 
 class Runner:
+    """每一輪：看 Program 正在播哪一路 AP → 只檢查那一路 → 異常就切備援，恢復就切回那一路。"""
+
     def __init__(
         self,
         cfg: Config,
         adapter: Adapter,
-        analyzer: Analyzer,
+        analyzer: Analyzer | Callable[[], Analyzer],
         notifier: Notifier | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -53,13 +55,21 @@ class Runner:
     ):
         self.cfg = cfg
         self.adapter = adapter
-        self.analyzer = analyzer
+        self.feeds: list[Feed] = list(adapter.feeds)
+        self._by_name = {f.name: f for f in self.feeds}
+        # 每一路各自一個分析器（凍結比對、讀字快取都要分開，不然切換路時會互相干擾）
+        if isinstance(analyzer, Analyzer):
+            self.analyzers = {f.name: analyzer for f in self.feeds}
+        else:
+            self.analyzers = {f.name: analyzer() for f in self.feeds}
         self.notifier = notifier or Notifier("", "")
         self.clock = clock
         self.sleep = sleep
         self.monitor_only = monitor_only
-        self.detector = Detector(cfg.rules, cfg.behavior, adapter.ap_name, adapter.fallback_name)
+        self.current: Feed = self.feeds[0]
+        self.detector = Detector(cfg.rules, cfg.behavior, self.current.name, adapter.fallback_name)
         self.last_sample: Sample | None = None
+        self._idle_logged = False
 
     def _save_evidence(self, kind: str) -> None:
         d = self.cfg.behavior.evidence_dir
@@ -78,7 +88,7 @@ class Runner:
         log.warning("%s%s", event.message, tag)
         self._save_evidence(event.kind)
         if event.action != Action.NONE and not dry:
-            target = self.adapter.fallback_name if event.action == Action.TO_FALLBACK else self.adapter.ap_name
+            target = self.adapter.fallback_name if event.action == Action.TO_FALLBACK else self.current.name
             try:
                 self.adapter.switch_to(target)
             except Exception as exc:  # noqa: BLE001
@@ -90,18 +100,56 @@ class Runner:
                 return
         self.notifier.send(event.message + tag)
 
+    def _pick_feed(self, program: str | None) -> Feed | None:
+        """決定這一輪要檢查哪一路。"""
+        if self.detector.state == State.FALLBACK:
+            return self.current  # 已切到備援：繼續盯著原本那一路，等它恢復
+        feed = self._by_name.get(program) if program is not None else None
+        if feed is None and len(self.feeds) == 1 and not self.cfg.behavior.only_when_on_ap:
+            feed = self.feeds[0]
+        return feed
+
+    def _monitor_tick(self) -> None:
+        program = self.adapter.program()
+        for feed in self.feeds:
+            on_air = feed.name == program
+            sample = self.adapter.sample(feed.source, on_air=on_air)
+            analysis = self.analyzers[feed.name].analyze(sample)
+            mark = "▶播出中" if on_air else "　待命　"
+            log.info("%s %s｜%s %s", mark, feed.name, feed.source, format_metrics(analysis))
+
     def tick(self) -> list[Event]:
-        sample = self.adapter.sample()
-        self.last_sample = sample
-        analysis = self.analyzer.analyze(sample)
-        log.info("%s %s", self.detector.state.value, format_metrics(analysis))
         if self.monitor_only:
+            self._monitor_tick()
             return []
 
         program = self.adapter.program()
-        if self.cfg.behavior.dry_run:
-            # 演練模式不會真的切換，用模擬的 Program 讓狀態機照常運作
-            program = self.adapter.fallback_name if self.detector.state == State.FALLBACK else self.adapter.ap_name
+        if self.cfg.behavior.dry_run and self.detector.state == State.FALLBACK:
+            # 演練模式不會真的切換，假裝 Program 已經在備援，讓狀態機照常運作
+            program = self.adapter.fallback_name
+
+        feed = self._pick_feed(program)
+        if feed is None:
+            # 節目不是任何一路 AP（例如導播切到別的畫面）：暫停偵測
+            if not self._idle_logged:
+                log.info("Program 是「%s」，不是 AP 場景，暫停偵測", program if program is not None else "未知")
+                self._idle_logged = True
+            self.detector.reset_timers()
+            return []
+        self._idle_logged = False
+
+        if feed != self.current:
+            log.info("節目切到另一路 AP：%s（檢查來源 %s）", feed.name, feed.source)
+            self.current = feed
+            self.detector.ap_name = feed.name
+            self.detector.reset_timers()
+
+        on_air = program == feed.name
+        sample = self.adapter.sample(feed.source, on_air=on_air)
+        self.last_sample = sample
+        analysis = self.analyzers[feed.name].analyze(sample)
+        log.info("%s %s %s", self.detector.state.value, feed.name, format_metrics(analysis))
+
         events = self.detector.step(self.clock(), analysis.active(), program)
         for ev in events:
             self._handle(ev)
@@ -110,7 +158,8 @@ class Runner:
     def run_forever(self) -> None:
         interval = self.cfg.behavior.poll_interval_s
         mode = "監看模式（只顯示數值）" if self.monitor_only else ("演練模式" if self.cfg.behavior.dry_run else "正式模式")
-        log.info("APDetecter 啟動：%s，目標 %s，AP=%s，備援=%s", mode, self.cfg.target, self.adapter.ap_name, self.adapter.fallback_name)
+        feeds = "、".join(f"{f.name}（{f.source}）" for f in self.feeds)
+        log.info("APDetecter 啟動：%s，目標 %s，AP=%s，備援=%s", mode, self.cfg.target, feeds, self.adapter.fallback_name)
         if not self.monitor_only:
             self.notifier.send(f"APDetecter 已啟動（{mode}）")
         try:

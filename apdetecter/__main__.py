@@ -43,7 +43,17 @@ def cmd_capture(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     adapter = make_adapter(cfg)
     try:
-        sample = adapter.sample()
+        feed = None
+        if args.source:
+            feed = next((f for f in adapter.feeds if args.source in (f.source, f.name)), None)
+            if feed is None:
+                print(f"設定檔裡沒有「{args.source}」這一路，可用的有：" + "、".join(f.source for f in adapter.feeds))
+                return 1
+        else:
+            program = adapter.program()
+            feed = next((f for f in adapter.feeds if f.name == program), adapter.feeds[0])
+        print(f"從「{feed.source}」擷取畫面")
+        sample = adapter.sample(feed.source)
     finally:
         adapter.close()
     if sample.image is None:
@@ -84,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("-c", "--config", default="config.yaml")
     pc.add_argument("kind", choices=["slate", "logo"], help="slate＝結束卡／彩條整張畫面；logo＝結束卡左上角的 AP 標誌（請在結束卡出現時擷取）")
     pc.add_argument("output", nargs="?", help="輸出檔名（可省略）")
+    pc.add_argument("--source", help="要從哪一路擷取（來源名稱或場景名稱）；省略＝節目正在播的那一路")
 
     args = p.parse_args(argv)
 
@@ -98,12 +109,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.cmd == "monitor":
         setup_logging(None, verbose=True)
-        runner = Runner(cfg, make_adapter(cfg), Analyzer(cfg.checks), monitor_only=True)
+        runner = Runner(cfg, make_adapter(cfg), lambda: Analyzer(cfg.checks), monitor_only=True)
     else:
         if args.dry_run:
             cfg.behavior.dry_run = True
         setup_logging(args.log_dir, verbose=args.verbose)
-        runner = Runner(cfg, make_adapter(cfg), Analyzer(cfg.checks), Notifier(cfg.notify.webhook_url, cfg.notify.prefix))
+        runner = Runner(cfg, make_adapter(cfg), lambda: Analyzer(cfg.checks), Notifier(cfg.notify.webhook_url, cfg.notify.prefix))
     try:
         runner.run_forever()
     except KeyboardInterrupt:

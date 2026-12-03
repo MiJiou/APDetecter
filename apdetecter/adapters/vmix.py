@@ -15,7 +15,7 @@ import requests
 
 from ..analysis import Sample, amplitude_to_dbfs, decode_image
 from ..config import VMixConfig
-from .base import Adapter
+from .base import Adapter, Feed
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +53,10 @@ def parse_state(xml_text: str | bytes, input_title: str) -> tuple[str | None, fl
 class VMixAdapter(Adapter):
     def __init__(self, cfg: VMixConfig, session: requests.Session | None = None):
         self.cfg = cfg
-        self.ap_name = cfg.ap_program_input or cfg.ap_input
+        if cfg.feeds:
+            self.feeds = [Feed(f.get("program_input") or f["input"], f["input"]) for f in cfg.feeds]
+        else:
+            self.feeds = [Feed(cfg.ap_program_input or cfg.ap_input, cfg.ap_input)]
         self.fallback_name = cfg.fallback_input
         self.http = session or requests.Session()
         self._program: str | None = None
@@ -64,10 +67,10 @@ class VMixAdapter(Adapter):
         # 用原始位元組交給 XML 解析器（UTF-8），避免 requests 猜錯編碼讓中文輸入名稱變亂碼
         return r.content
 
-    def _snapshot(self) -> bytes:
+    def _snapshot(self, source: str) -> bytes:
         path = self.cfg.snapshot_path
         requested = time.time()
-        self._get({"Function": "SnapshotInput", "Input": self.cfg.ap_input, "Value": path})
+        self._get({"Function": "SnapshotInput", "Input": source, "Value": path})
         deadline = requested + max(1.0, self.cfg.snapshot_wait_ms / 1000 * 4)
         time.sleep(self.cfg.snapshot_wait_ms / 1000)
         last_err: Exception | None = None
@@ -86,23 +89,28 @@ class VMixAdapter(Adapter):
                 raise VMixError(f"讀取 vMix 截圖失敗：{last_err}")
             time.sleep(0.1)
 
-    def sample(self) -> Sample:
+    def sample(self, source: str, on_air: bool = True) -> Sample:
         try:
-            program, dbfs, found = parse_state(self._get(), self.cfg.ap_input)
+            program, dbfs, found = parse_state(self._get(), source)
             self._program = program
         except Exception as exc:  # noqa: BLE001
             self._program = None
             return Sample(error=f"vMix API 讀取失敗：{exc}")
         if not found:
-            return Sample(error=f"vMix 找不到輸入「{self.cfg.ap_input}」")
+            return Sample(error=f"vMix 找不到輸入「{source}」")
         try:
-            image = decode_image(self._snapshot())
+            image = decode_image(self._snapshot(source))
         except Exception as exc:  # noqa: BLE001
             return Sample(audio_dbfs=dbfs, error=str(exc))
         return Sample(image=image, audio_dbfs=dbfs if dbfs is not None else -math.inf)
 
     def program(self) -> str | None:
-        # sample() 已經讀過 XML，直接沿用，省一次請求
+        try:
+            program, _, _ = parse_state(self._get(), "")
+            self._program = program
+        except Exception as exc:  # noqa: BLE001
+            log.warning("讀取 vMix Program 失敗：%s", exc)
+            self._program = None
         return self._program
 
     def switch_to(self, name: str) -> None:

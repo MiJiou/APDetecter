@@ -19,7 +19,7 @@ import websocket
 
 from ..analysis import Sample, decode_image
 from ..config import OBSConfig
-from .base import Adapter
+from .base import Adapter, Feed
 
 log = logging.getLogger(__name__)
 
@@ -142,41 +142,54 @@ def peak_from_levels(levels: list[list[float]]) -> float:
 
 
 class AudioWindow:
-    """累積兩次取樣之間的最大音量。"""
+    """累積兩次取樣之間，每個來源的最大音量。"""
 
-    def __init__(self, input_name: str):
-        self.input_name = input_name
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._peak = 0.0
-        self._seen_input = False
-        self._seen_any = False
+        self._peaks: dict[str, float] = {}
+        self._seen_any: dict[str, bool] = {}  # 每個來源各自記錄「上次取樣後有沒有收到事件」
+
+    def watch(self, name: str) -> None:
+        with self._lock:
+            self._seen_any.setdefault(name, False)
 
     def feed(self, inputs: list[dict[str, Any]]) -> None:
         with self._lock:
-            self._seen_any = True
+            for name in self._seen_any:
+                self._seen_any[name] = True
             for item in inputs:
-                if item.get("inputName") == self.input_name:
-                    self._seen_input = True
-                    self._peak = max(self._peak, peak_from_levels(item.get("inputLevelsMul", [])))
+                name = item.get("inputName")
+                if name in self._seen_any:
+                    self._peaks[name] = max(self._peaks.get(name, 0.0), peak_from_levels(item.get("inputLevelsMul", [])))
 
-    def take_dbfs(self) -> float | None:
+    def take_dbfs(self, name: str, absent_is_silence: bool = True) -> float | None:
         with self._lock:
-            seen_any, seen_input, peak = self._seen_any, self._seen_input, self._peak
-            self._peak, self._seen_input, self._seen_any = 0.0, False, False
+            seen_any = self._seen_any.get(name, False)
+            present = name in self._peaks
+            peak = self._peaks.pop(name, 0.0)
+            self._seen_any[name] = False
         if not seen_any:
             return None  # 完全沒收到音量事件，無法判斷
-        if not seen_input or peak <= 0:
-            return -math.inf  # 有收到事件但 AP 沒有聲音資料＝靜音
+        if not present:
+            # 有收到事件但這個來源沒有聲音資料：在播時視為靜音；沒在播時 OBS 可能根本不回報，當成不知道
+            return -math.inf if absent_is_silence else None
+        if peak <= 0:
+            return -math.inf
         return 20 * math.log10(peak)
 
 
 class OBSAdapter(Adapter):
     def __init__(self, cfg: OBSConfig):
         self.cfg = cfg
-        self.ap_name = cfg.ap_scene
+        if cfg.feeds:
+            self.feeds = [Feed(f["scene"], f["source"]) for f in cfg.feeds]
+        else:
+            self.feeds = [Feed(cfg.ap_scene, cfg.ap_source)]
         self.fallback_name = cfg.fallback_scene
         self.client: OBSClient | None = None
-        self.audio = AudioWindow(cfg.ap_source)
+        self.audio = AudioWindow()
+        for f in self.feeds:
+            self.audio.watch(f.source)
         self._next_connect = 0.0
 
     def _ensure(self) -> OBSClient:
@@ -199,18 +212,18 @@ class OBSAdapter(Adapter):
         self.client = client
         return client
 
-    def sample(self) -> Sample:
+    def sample(self, source: str, on_air: bool = True) -> Sample:
         try:
             client = self._ensure()
             resp = client.request("GetSourceScreenshot", {
-                "sourceName": self.cfg.ap_source,
+                "sourceName": source,
                 "imageFormat": "jpg",
                 "imageWidth": self.cfg.screenshot_width,
                 "imageCompressionQuality": 80,
             })
             data = resp["imageData"]
             image = decode_image(base64.b64decode(data.split(",", 1)[-1]))
-            return Sample(image=image, audio_dbfs=self.audio.take_dbfs())
+            return Sample(image=image, audio_dbfs=self.audio.take_dbfs(source, absent_is_silence=on_air))
         except Exception as exc:  # noqa: BLE001
             return Sample(error=f"OBS 取樣失敗：{exc}")
 

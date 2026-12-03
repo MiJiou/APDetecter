@@ -1,19 +1,31 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 from ..analysis import Sample
+
+
+@dataclass(frozen=True)
+class Feed:
+    """一路 AP：name＝播出時 Program 上的場景／輸入名稱，source＝要檢查的 AP 來源／輸入。"""
+
+    name: str
+    source: str
 
 
 class Adapter(ABC):
     """導播軟體介面：取得 AP 輸入的畫面與音量、讀取與切換 Program。"""
 
-    ap_name: str
+    feeds: list[Feed]
     fallback_name: str
 
     @abstractmethod
-    def sample(self) -> Sample:
-        """取得一次 AP 輸入的畫面與音量。失敗時回傳帶 error 的 Sample，不要丟例外。"""
+    def sample(self, source: str, on_air: bool = True) -> Sample:
+        """取得一次指定 AP 來源的畫面與音量。失敗時回傳帶 error 的 Sample，不要丟例外。
+
+        on_air＝這一路目前是否在 Program 上（沒在播時，有些軟體不回報音量，要當成「不知道」）。
+        """
 
     @abstractmethod
     def program(self) -> str | None:

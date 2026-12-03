@@ -18,6 +18,9 @@ class OBSConfig:
     ap_source: str = "AP"
     # 正常播出 AP 的場景
     ap_scene: str = "AP"
+    # 多路 AP：每一路是 {scene: 場景名稱, source: DeckLink 來源名稱}。
+    # 有填 feeds 時會忽略上面的 ap_source / ap_scene。程式只檢查「節目正在播的那一路」。
+    feeds: list[dict[str, str]] = field(default_factory=list)
     # 異常時要切過去的備援場景
     fallback_scene: str = "備援"
     # 截圖寬度（讀字需要夠清楚，1280 是畫質與負擔的平衡點）
@@ -31,6 +34,8 @@ class VMixConfig:
     ap_input: str = "AP"
     # 正常播出時 Program 上的輸入（通常就是 AP 輸入本身）
     ap_program_input: str = ""
+    # 多路 AP：每一路是 {input: 輸入標題, program_input: Program 上的輸入（可省略，預設同 input）}
+    feeds: list[dict[str, str]] = field(default_factory=list)
     # 異常時要切過去的備援輸入
     fallback_input: str = "備援"
     # 切換方式：CutDirect、Cut、Fade、Merge…（vMix Shortcut Function 名稱）
@@ -180,6 +185,12 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"規則「{rule.name}」的秒數不能是負的")
     if cfg.behavior.poll_interval_s <= 0:
         raise ValueError("behavior.poll_interval_s 必須大於 0")
+    for i, f in enumerate(cfg.obs.feeds):
+        if not isinstance(f, dict) or not f.get("scene") or not f.get("source"):
+            raise ValueError(f"obs.feeds 第 {i + 1} 路要有 scene 和 source，例如 {{ scene: \"場景\", source: \"Blackmagic 裝置\" }}")
+    for i, f in enumerate(cfg.vmix.feeds):
+        if not isinstance(f, dict) or not f.get("input"):
+            raise ValueError(f"vmix.feeds 第 {i + 1} 路要有 input")
     if len(cfg.checks.ocr_region) != 4:
         raise ValueError("checks.ocr_region 必須是 [x, y, w, h] 四個數字")
     if cfg.checks.ocr_enabled:

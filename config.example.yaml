@@ -10,15 +10,22 @@ obs:
   host: 127.0.0.1
   port: 4455              # OBS「工具 → WebSocket 伺服器設定」
   password: ""            # 同上，有設密碼就填
-  ap_source: "AP"         # DeckLink 來源的名稱（來源本身，不是場景）
-  ap_scene: "AP"          # 正常播 AP 的場景
-  fallback_scene: "備援"  # 異常時切過去的場景
+  # 每一路 AP：scene＝播這一路的場景，source＝這一路的 DeckLink 來源（來源本身，不是場景）
+  # 程式只檢查「節目正在播的那一路」，異常切備援、恢復後切回原本那一路
+  feeds:
+    - { scene: "場景",   source: "Blackmagic 裝置 2" }
+    - { scene: "場景 2", source: "Blackmagic 裝置" }
+  fallback_scene: "備援"  # 異常時切過去的場景（各路共用）
 
 # ---------------------------------------------------------------- vMix
 vmix:
   api_url: "http://127.0.0.1:8088/api"   # Settings → Web Controller
-  ap_input: "AP"                # DeckLink 輸入的標題（與 /api XML 的 title 完全一致）
-  ap_program_input: ""          # Program 正常播出的輸入，留空＝同 ap_input
+  # 每一路 AP 的輸入標題（與 /api XML 的 title 完全一致）
+  feeds:
+    - { input: "AP1" }
+    - { input: "AP2" }
+  # 如果 Program 上播的不是 AP 輸入本身（例如另外做了一個疊好畫面的輸入），可以寫：
+  #   - { input: "AP1", program_input: "AP1播出" }
   fallback_input: "備援"        # 異常時切過去的輸入（圖片、影片循環、Colour…）
   transition: Fade              # Fade、CutDirect、Merge…
   transition_duration_ms: 500

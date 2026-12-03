@@ -81,7 +81,7 @@ class Detector:
                 return events
             self.state = State.FALLBACK
             self.last_reason = fired.name
-            events.append(Event("switch_fallback", f"偵測到「{fired.name}」，切換到備援「{self.fallback_name}」", Action.TO_FALLBACK))
+            events.append(Event("switch_fallback", f"「{self.ap_name}」偵測到「{fired.name}」，切換到備援「{self.fallback_name}」", Action.TO_FALLBACK))
             return events
 
         # FALLBACK

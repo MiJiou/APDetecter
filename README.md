@@ -15,6 +15,23 @@ DeckLink Duo 2 (SDI) ──> vMix / OBS（AP 輸入）
 > DeckLink 的同一個輸入端口同時只能被一個程式開啟，所以 APDetecter 不直接讀 SDI，
 > 而是向 vMix／OBS 要 **AP 輸入本身**的畫面（不是疊了 LOGO 的成品）。
 
+## 多路 AP
+
+DeckLink Duo 2 接了好幾路 AP、各放在不同場景時，在設定檔的 `feeds` 列出每一路：
+
+```yaml
+obs:
+  feeds:
+    - { scene: "場景",   source: "Blackmagic 裝置 2" }
+    - { scene: "場景 2", source: "Blackmagic 裝置" }
+  fallback_scene: "備援"
+```
+
+- 程式只檢查**節目正在播的那一路**。沒在播的那一路出現結束卡不會切，也不會多花讀字的 CPU。
+- 異常時切到備援，恢復後**切回原本那一路**的場景。
+- 節目不是任何一路 AP 時（導播切到別的畫面），程式暫停偵測。
+- 監看模式會同時顯示每一路的數值，正在播的那一路會標「▶播出中」。
+
 ## 能偵測什麼
 
 | 檢查 | 意思 | 預設規則 |

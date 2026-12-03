@@ -125,7 +125,7 @@ def test_vmix_end_to_end(tmp_path):
 
 def test_vmix_unreachable_is_source_error(tmp_path):
     cfg = VMixConfig(api_url="http://127.0.0.1:1/api", snapshot_path=str(tmp_path / "x.jpg"))
-    s = VMixAdapter(cfg).sample()
+    s = VMixAdapter(cfg).sample("AP")
     assert s.error and s.image is None
 
 
@@ -142,12 +142,16 @@ def test_auth_string_matches_protocol_example():
 
 
 def test_audio_window():
-    w = AudioWindow("AP")
-    assert w.take_dbfs() is None
+    w = AudioWindow()
+    w.watch("AP")
+    w.watch("AP2")
+    assert w.take_dbfs("AP") is None
     w.feed([{"inputName": "AP", "inputLevelsMul": [[0.0005, 0.001, 0.001], [0.0001, 0.0002, 0.0002]]}])
-    assert abs(w.take_dbfs() - (-60)) < 1e-6
+    assert abs(w.take_dbfs("AP") - (-60)) < 1e-6
+    # AP2 沒出現在事件裡：在播時算靜音，沒在播時算不知道
+    assert w.take_dbfs("AP2", absent_is_silence=False) is None
     w.feed([{"inputName": "麥克風", "inputLevelsMul": [[0.5, 0.5, 0.5]]}])
-    assert w.take_dbfs() == -math.inf
+    assert w.take_dbfs("AP") == -math.inf
 
 
 class FakeOBS:
@@ -159,8 +163,8 @@ class FakeOBS:
         import websockets.asyncio.server as wss
 
         self.program = "AP"
-        self.frame = scene(1)
-        self.level = 0.1
+        self.frames = {"AP": scene(1)}
+        self.levels = {"AP": 0.1}
         self.requests = []
         self.loop = asyncio.new_event_loop()
         ready = threading.Event()
@@ -177,7 +181,7 @@ class FakeOBS:
             async def meters():
                 while True:
                     await ws.send(json.dumps({"op": 5, "d": {"eventType": "InputVolumeMeters", "eventData": {
-                        "inputs": [{"inputName": "AP", "inputLevelsMul": [[self.level, self.level, self.level]] if self.level else []}]}}}))
+                        "inputs": [{"inputName": n, "inputLevelsMul": [[v, v, v]] if v else []} for n, v in self.levels.items()]}}}))
                     await asyncio.sleep(0.02)
 
             task = asyncio.ensure_future(meters())
@@ -189,7 +193,7 @@ class FakeOBS:
                     resp = {}
                     if rt == "GetSourceScreenshot":
                         buf = io.BytesIO()
-                        self.frame.resize((data["imageWidth"], 180)).save(buf, "JPEG")
+                        self.frames[data["sourceName"]].resize((data["imageWidth"], 180)).save(buf, "JPEG")
                         resp = {"imageData": "data:image/jpg;base64," + base64.b64encode(buf.getvalue()).decode()}
                     elif rt == "GetCurrentProgramScene":
                         resp = {"sceneName": self.program, "currentProgramSceneName": self.program}
@@ -239,19 +243,18 @@ def test_obs_end_to_end(fake_obs, tmp_path):
 
     try:
         for i in range(3):
-            fake_obs.frame = scene(i)
+            fake_obs.frames["AP"] = scene(i)
             assert tick() == []
-        assert runner.analyzer.analyze  # noqa
         # 畫面凍結在最後一格＋沒有聲音（SDI 斷線常見情況）
-        fake_obs.level = 0
+        fake_obs.levels["AP"] = 0
         kinds = sum((tick() for _ in range(10)), [])
         assert kinds == ["switch_fallback"]
         assert fake_obs.program == "備援"
         # 恢復
-        fake_obs.level = 0.1
+        fake_obs.levels["AP"] = 0.1
         kinds = []
         for i in range(6):
-            fake_obs.frame = scene(20 + i)
+            fake_obs.frames["AP"] = scene(20 + i)
             kinds += tick()
         assert kinds == ["switch_ap"]
         assert fake_obs.program == "AP"
@@ -261,6 +264,63 @@ def test_obs_end_to_end(fake_obs, tmp_path):
 
 def test_obs_wrong_password(fake_obs):
     a = OBSAdapter(OBSConfig(port=fake_obs.port, password="wrong"))
-    s = a.sample()
+    s = a.sample("AP")
     assert s.error
     a.close()
+
+
+def test_obs_two_feeds(fake_obs, tmp_path):
+    """兩路 AP：只檢查節目正在播的那一路；異常切備援後，恢復要切回「原本那一路」。"""
+    fake_obs.frames = {"Blackmagic 裝置": scene(1), "Blackmagic 裝置 2": scene(2)}
+    fake_obs.levels = {"Blackmagic 裝置": 0.1, "Blackmagic 裝置 2": 0.1}
+    fake_obs.program = "場景 2"
+    cfg = Config(target="obs", obs=OBSConfig(
+        port=fake_obs.port, password=FakeOBS.PASSWORD, fallback_scene="備援",
+        feeds=[{"scene": "場景", "source": "Blackmagic 裝置 2"}, {"scene": "場景 2", "source": "Blackmagic 裝置"}]))
+    cfg.behavior.recover_seconds = 3
+    cfg.behavior.evidence_dir = ""
+    cfg.checks.slate_dir = str(tmp_path / "none")
+    clock = FakeClock()
+    adapter = OBSAdapter(cfg.obs)
+    runner = Runner(cfg, adapter, lambda: Analyzer(cfg.checks), clock=clock)
+
+    def tick():
+        time.sleep(0.05)
+        evs = runner.tick()
+        clock.t += 1
+        return [e.kind for e in evs]
+
+    try:
+        # 沒在播的「裝置 2」變黑：不能切
+        fake_obs.frames["Blackmagic 裝置 2"] = solid(0)
+        assert sum((tick() for _ in range(6)), []) == []
+        assert fake_obs.program == "場景 2"
+        # 正在播的「裝置」變黑：切備援
+        fake_obs.frames["Blackmagic 裝置"] = solid(0)
+        assert sum((tick() for _ in range(5)), []) == ["switch_fallback"]
+        assert fake_obs.program == "備援"
+        # 恢復：要切回「場景 2」，不是「場景」
+        fake_obs.frames["Blackmagic 裝置"] = scene(7)
+        kinds = []
+        for i in range(5):
+            fake_obs.frames["Blackmagic 裝置"] = scene(30 + i)
+            kinds += tick()
+        assert kinds == ["switch_ap"]
+        assert fake_obs.program == "場景 2"
+        # 導播切到「場景」（裝置 2，目前是黑的）→ 換盯這一路，3 秒後切備援，恢復後切回「場景」
+        fake_obs.program = "場景"
+        assert sum((tick() for _ in range(5)), []) == ["switch_fallback"]
+        fake_obs.frames["Blackmagic 裝置 2"] = scene(8)
+        kinds = []
+        for i in range(5):
+            fake_obs.frames["Blackmagic 裝置 2"] = scene(40 + i)
+            kinds += tick()
+        assert kinds == ["switch_ap"]
+        assert fake_obs.program == "場景"
+        # 導播切到不是 AP 的場景：暫停偵測，不切
+        fake_obs.program = "其他"
+        fake_obs.frames["Blackmagic 裝置 2"] = solid(0)
+        assert sum((tick() for _ in range(6)), []) == []
+        assert fake_obs.program == "其他"
+    finally:
+        adapter.close()
