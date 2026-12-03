@@ -166,6 +166,13 @@ class FakeOBS:
         self.frames = {"AP": scene(1)}
         self.levels = {"AP": 0.1}
         self.requests = []
+        self.outputs = {  # 模擬：主串流、多路串流外掛的兩個目標、錄影、虛擬攝影機
+            "adv_stream": ("rtmp_output", True),
+            "客訴": ("rtmp_output", True),
+            "備用平台": ("rtmp_output", False),
+            "adv_file_output": ("ffmpeg_muxer", True),
+            "virtualcam_output": ("virtualcam_output", True),
+        }
         self.loop = asyncio.new_event_loop()
         ready = threading.Event()
 
@@ -199,6 +206,15 @@ class FakeOBS:
                         resp = {"sceneName": self.program, "currentProgramSceneName": self.program}
                     elif rt == "SetCurrentProgramScene":
                         self.program = data["sceneName"]
+                    elif rt == "GetStreamStatus":
+                        resp = {"outputActive": self.outputs["adv_stream"][1]}
+                    elif rt == "StopStream":
+                        self.outputs["adv_stream"] = (self.outputs["adv_stream"][0], False)
+                    elif rt == "GetOutputList":
+                        resp = {"outputs": [{"outputName": n, "outputKind": k, "outputActive": a} for n, (k, a) in self.outputs.items()]}
+                    elif rt == "StopOutput":
+                        n = data["outputName"]
+                        self.outputs[n] = (self.outputs[n][0], False)
                     await ws.send(json.dumps({"op": 7, "d": {"requestType": rt, "requestId": d["requestId"],
                                                              "requestStatus": {"result": True, "code": 100}, "responseData": resp}}))
             finally:
@@ -324,3 +340,95 @@ def test_obs_two_feeds(fake_obs, tmp_path):
         assert fake_obs.program == "其他"
     finally:
         adapter.close()
+
+
+def _stream_runner(fake_obs, tmp_path, after_s, dry=False):
+    fake_obs.frames = {"AP": scene(1)}
+    fake_obs.levels = {"AP": 0.1}
+    fake_obs.program = "AP"
+    cfg = Config(target="obs", obs=OBSConfig(port=fake_obs.port, password=FakeOBS.PASSWORD, ap_source="AP", ap_scene="AP", fallback_scene="備援"))
+    cfg.behavior.recover_seconds = 3
+    cfg.behavior.evidence_dir = ""
+    cfg.behavior.stop_streams = True
+    cfg.behavior.stop_streams_after_s = after_s
+    cfg.behavior.dry_run = dry
+    cfg.checks.slate_dir = str(tmp_path / "none")
+    clock = FakeClock()
+    adapter = OBSAdapter(cfg.obs)
+    runner = Runner(cfg, adapter, lambda: Analyzer(cfg.checks), clock=clock)
+
+    def tick():
+        time.sleep(0.03)
+        runner.tick()
+        clock.t += 1
+
+    return runner, adapter, tick
+
+
+def active_outputs(fake_obs):
+    return {n for n, (_, a) in fake_obs.outputs.items() if a}
+
+
+def test_stop_streams_after_delay(fake_obs, tmp_path):
+    runner, adapter, tick = _stream_runner(fake_obs, tmp_path, after_s=5)
+    try:
+        tick()
+        fake_obs.frames["AP"] = solid(0)
+        for _ in range(4):  # 3 秒後切備援
+            tick()
+        assert fake_obs.program == "備援"
+        for _ in range(4):  # 還沒滿 5 秒：串流還在
+            tick()
+        assert "客訴" in active_outputs(fake_obs) and "adv_stream" in active_outputs(fake_obs)
+        for _ in range(2):
+            tick()
+        # 主串流、多路串流的目標都停了；錄影、虛擬攝影機不動
+        assert active_outputs(fake_obs) == {"adv_file_output", "virtualcam_output"}
+        stops = [d["outputName"] for rt, d in fake_obs.requests if rt == "StopOutput"]
+        assert stops == ["客訴"]
+    finally:
+        adapter.close()
+
+
+def test_recover_before_delay_keeps_streams(fake_obs, tmp_path):
+    runner, adapter, tick = _stream_runner(fake_obs, tmp_path, after_s=30)
+    try:
+        tick()
+        fake_obs.frames["AP"] = solid(0)
+        for _ in range(4):
+            tick()
+        assert fake_obs.program == "備援"
+        for i in range(5):  # AP 恢復 → 切回，不中斷
+            fake_obs.frames["AP"] = scene(50 + i)
+            tick()
+        assert fake_obs.program == "AP"
+        for _ in range(40):
+            fake_obs.frames["AP"] = scene(_ + 60)
+            tick()
+        assert {"adv_stream", "客訴"} <= active_outputs(fake_obs)
+        assert not any(rt in ("StopStream", "StopOutput") for rt, _ in fake_obs.requests)
+    finally:
+        adapter.close()
+
+
+def test_stop_streams_dry_run_does_not_stop(fake_obs, tmp_path):
+    runner, adapter, tick = _stream_runner(fake_obs, tmp_path, after_s=0, dry=True)
+    try:
+        tick()
+        fake_obs.frames["AP"] = solid(0)
+        for _ in range(8):
+            tick()
+        assert runner._streams_stopped  # 有走到中斷的步驟（只記錄）
+        assert not any(rt in ("StopStream", "StopOutput", "SetCurrentProgramScene") for rt, _ in fake_obs.requests)
+    finally:
+        adapter.close()
+
+
+def test_vmix_stop_streams(tmp_path):
+    fake = FakeVMix()
+    try:
+        a = VMixAdapter(VMixConfig(api_url=fake.url, snapshot_path=str(tmp_path / "s.jpg")))
+        assert a.stop_streams() == ["vMix 全部串流"]
+        assert fake.calls[-1] == {"Function": "StopStreaming"}
+    finally:
+        fake.close()

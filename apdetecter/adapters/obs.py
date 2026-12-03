@@ -36,6 +36,15 @@ class OBSError(RuntimeError):
     pass
 
 
+# 推流用的輸出類型（RTMP、SRT/RIST、WHIP…）；錄影、重播緩衝、虛擬攝影機不算
+STREAM_OUTPUT_KINDS = {"rtmp_output", "ffmpeg_mpegts_muxer", "whip_output", "ftl_output"}  # ffmpeg_output 也可能是錄影，不算
+MAIN_STREAM_OUTPUTS = {"simple_stream", "adv_stream"}  # 主串流用 StopStream 處理
+
+
+def is_stream_output(name: str, kind: str) -> bool:
+    return kind in STREAM_OUTPUT_KINDS and name not in MAIN_STREAM_OUTPUTS
+
+
 class OBSClient:
     """極簡 obs-websocket v5 客戶端：同步 request + 背景接收音量事件。"""
 
@@ -237,6 +246,41 @@ class OBSAdapter(Adapter):
 
     def switch_to(self, name: str) -> None:
         self._ensure().request("SetCurrentProgramScene", {"sceneName": name})
+
+    def list_outputs(self) -> list[dict]:
+        return list(self._ensure().request("GetOutputList").get("outputs", []))
+
+    def stop_streams(self) -> list[str]:
+        client = self._ensure()
+        stopped: list[str] = []
+        errors: list[str] = []
+        # 1. OBS 本身的「開始串流」
+        try:
+            if client.request("GetStreamStatus").get("outputActive"):
+                client.request("StopStream")
+                stopped.append("OBS 主串流")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"OBS 主串流：{exc}")
+        # 2. 其他正在推流的輸出（例如「多路串流」外掛的每個目標）
+        try:
+            outputs = self.list_outputs()
+        except Exception as exc:  # noqa: BLE001
+            outputs = []
+            errors.append(f"讀取輸出清單：{exc}")
+        for out in outputs:
+            name, kind = out.get("outputName", ""), out.get("outputKind", "")
+            if not out.get("outputActive") or not is_stream_output(name, kind):
+                continue
+            try:
+                client.request("StopOutput", {"outputName": name})
+                stopped.append(name)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{name}：{exc}")
+        if errors and not stopped:
+            raise OBSError("；".join(errors))
+        if errors:
+            log.error("部分串流中斷失敗：%s", "；".join(errors))
+        return stopped
 
     def close(self) -> None:
         if self.client is not None:

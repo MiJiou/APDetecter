@@ -105,6 +105,29 @@ def cmd_capture(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_outputs(args: argparse.Namespace) -> int:
+    cfg = load_config(args.config)
+    if cfg.target != "obs":
+        print("vMix 用的是 StopStreaming，會停止 vMix 所有串流通道，不需要這個檢查")
+        return 0
+    from .adapters.obs import MAIN_STREAM_OUTPUTS, is_stream_output
+
+    adapter = make_adapter(cfg)
+    try:
+        outputs = adapter.list_outputs()
+    except Exception as exc:  # noqa: BLE001
+        print(f"讀取失敗：{exc}")
+        return 1
+    finally:
+        adapter.close()
+    print(f"{'名稱':<28}{'類型':<24}{'進行中':<8}會不會被中斷")
+    for o in outputs:
+        name, kind = o.get("outputName", ""), o.get("outputKind", "")
+        stop = "會（主串流）" if name in MAIN_STREAM_OUTPUTS else ("會" if is_stream_output(name, kind) else "不會")
+        print(f"{name:<28}{kind:<24}{'是' if o.get('outputActive') else '否':<8}{stop}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="apdetecter", description="AP 訊號異常自動切換場景")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -124,10 +147,15 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("output", nargs="?", help="輸出檔名（可省略）")
     pc.add_argument("--source", help="要從哪一路擷取（來源名稱或場景名稱）；省略＝節目正在播的那一路")
 
+    po = sub.add_parser("outputs", help="列出 OBS 所有輸出與是否會被「中斷串流」停止（診斷用，不會停止任何東西）")
+    po.add_argument("-c", "--config", default="config.yaml")
+
     args = p.parse_args(argv)
 
     if args.cmd == "capture":
         return cmd_capture(args)
+    if args.cmd == "outputs":
+        return cmd_outputs(args)
 
     if args.cmd == "monitor":
         setup_logging(None, verbose=True)

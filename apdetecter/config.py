@@ -115,6 +115,11 @@ class BehaviorConfig:
     dry_run: bool = False
     # 觸發時存證截圖的資料夾（留空＝不存）
     evidence_dir: str = "logs/evidence"
+    # 切到備援後自動中斷所有串流（OBS 主串流＋多路串流外掛等；不含錄影）
+    stop_streams: bool = False
+    # 切到備援後，AP 持續沒恢復多少秒才中斷串流（0＝切換後立刻中斷）。
+    # 這段時間內 AP 恢復就會切回、不中斷，避免短暫斷訊就把直播停掉。
+    stop_streams_after_s: float = 30.0
 
 
 @dataclass
@@ -183,6 +188,8 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"規則「{rule.name}」至少要有一個檢查")
         if rule.seconds < 0:
             raise ValueError(f"規則「{rule.name}」的秒數不能是負的")
+    if cfg.behavior.stop_streams_after_s < 0:
+        raise ValueError("behavior.stop_streams_after_s 不能是負的")
     if cfg.behavior.poll_interval_s <= 0:
         raise ValueError("behavior.poll_interval_s 必須大於 0")
     for i, f in enumerate(cfg.obs.feeds):

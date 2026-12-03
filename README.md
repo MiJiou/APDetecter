@@ -148,6 +148,24 @@ python -m apdetecter run -c config.yaml
 - 每次切換的截圖存在 `logs/evidence/`。
 - 想開機自動執行，可以用 Windows「工作排程器」在登入時執行 bat 檔。
 
+## 切到備援後自動中斷串流
+
+```yaml
+behavior:
+  stop_streams: true
+  stop_streams_after_s: 30
+```
+
+- 切到備援後，AP **持續 30 秒都沒恢復**才中斷串流；30 秒內恢復就切回 AP，串流不受影響。
+- OBS：會停止「開始串流」的主串流，以及**多路串流外掛**等其他正在推流的輸出。**錄影、重播緩衝、虛擬攝影機不會停**。
+- vMix：呼叫 `StopStreaming`，停止所有串流通道。
+- 串流停掉就接不回來（YouTube 那場直播會結束），請先用演練模式確認判斷正確再打開。
+- 想確認哪些輸出會被停，可以執行（只列出，不會停止任何東西）：
+
+  ```bat
+  python -m apdetecter outputs -c config.yaml
+  ```
+
 ## 背景執行（沒有視窗）
 
 | 檔案 | 用途 |

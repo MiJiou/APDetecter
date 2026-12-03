@@ -35,5 +35,13 @@ class Adapter(ABC):
     def switch_to(self, name: str) -> None:
         """把 Program 切到指定場景／輸入。失敗時丟例外。"""
 
+    @abstractmethod
+    def stop_streams(self) -> list[str]:
+        """中斷所有串流（不含錄影），回傳被中斷的串流名稱。失敗時丟例外。"""
+
+    def list_outputs(self) -> list[dict]:
+        """列出所有輸出（診斷用）。"""
+        return []
+
     def close(self) -> None:
         pass

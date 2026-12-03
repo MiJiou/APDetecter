@@ -113,6 +113,11 @@ class VMixAdapter(Adapter):
             self._program = None
         return self._program
 
+    def stop_streams(self) -> list[str]:
+        # 不帶參數的 StopStreaming 會停止所有串流通道
+        self._get({"Function": "StopStreaming"})
+        return ["vMix 全部串流"]
+
     def switch_to(self, name: str) -> None:
         params = {"Function": self.cfg.transition, "Input": name}
         if self.cfg.transition.lower() not in ("cut", "cutdirect"):

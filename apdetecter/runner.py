@@ -70,6 +70,8 @@ class Runner:
         self.detector = Detector(cfg.rules, cfg.behavior, self.current.name, adapter.fallback_name)
         self.last_sample: Sample | None = None
         self._idle_logged = False
+        self._fallback_since: float | None = None  # 切到備援的時間（中斷串流倒數用）
+        self._streams_stopped = False
         self.heartbeat_s = 600.0  # 每 10 分鐘在 log 寫一行「運作中」，方便確認程式還活著
         self._next_heartbeat = 0.0
 
@@ -160,7 +162,44 @@ class Runner:
         events = self.detector.step(self.clock(), analysis.active(), program)
         for ev in events:
             self._handle(ev)
+        self._maybe_stop_streams()
         return events
+
+    def _maybe_stop_streams(self) -> None:
+        b = self.cfg.behavior
+        if self.detector.state != State.FALLBACK:
+            self._fallback_since = None
+            self._streams_stopped = False
+            return
+        if not b.stop_streams or self._streams_stopped:
+            return
+        now = self.clock()
+        if self._fallback_since is None:
+            self._fallback_since = now
+            if b.stop_streams_after_s > 0:
+                msg = f"已切到備援，AP 若 {b.stop_streams_after_s:g} 秒內沒恢復就會中斷所有串流"
+                log.warning(msg)
+                self.notifier.send(msg)
+        if now - self._fallback_since < b.stop_streams_after_s:
+            return
+        self._streams_stopped = True
+        reason = self.detector.last_reason or "AP 異常"
+        if b.dry_run:
+            msg = f"「{reason}」持續中，中斷所有串流（演練模式，未實際中斷）"
+            log.warning(msg)
+            self.notifier.send(msg)
+            return
+        try:
+            stopped = self.adapter.stop_streams()
+        except Exception as exc:  # noqa: BLE001
+            self._streams_stopped = False  # 下一輪再試
+            msg = f"中斷串流失敗：{exc}"
+            log.error(msg)
+            self.notifier.send(msg)
+            return
+        msg = f"「{reason}」持續中，已中斷串流：{'、'.join(stopped)}" if stopped else "要中斷串流時，沒有正在進行的串流"
+        log.warning(msg)
+        self.notifier.send(msg)
 
     def run_forever(self) -> None:
         interval = self.cfg.behavior.poll_interval_s

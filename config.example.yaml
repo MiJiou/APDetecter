@@ -82,6 +82,10 @@ behavior:
   only_return_from_fallback: true   # 導播已手動切走就不再接管
   dry_run: false              # true＝演練，只記錄不切換
   evidence_dir: logs/evidence # 每次切換存一張 AP 截圖
+  # 切到備援後自動中斷所有串流（OBS 主串流＋多路串流外掛的目標；錄影、虛擬攝影機不會停）
+  # ⚠️ 串流停掉就接不回來（YouTube 那場直播會結束），請先用演練模式確認判斷正確再打開
+  stop_streams: false
+  stop_streams_after_s: 30    # 切到備援後 AP 持續沒恢復幾秒才中斷（0＝立刻中斷）
 
 # ---------------------------------------------------------------- 通知
 notify:
