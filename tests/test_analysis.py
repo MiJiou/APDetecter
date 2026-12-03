@@ -70,9 +70,9 @@ def test_logo(tmp_path):
     a = make(tmp_path, logo_template=str(tmp_path / "logo.png"), logo_region=region)
     # 背景不同，但標誌還在
     r_ok = a.analyze(Sample(image=with_logo(scene(9)), audio_dbfs=-30))
-    assert not r_ok.checks["logo_missing"], r_ok.metrics
+    assert r_ok.checks["logo_present"] and not r_ok.checks["logo_missing"], r_ok.metrics
     r_gone = a.analyze(Sample(image=scene(9), audio_dbfs=-30))
-    assert r_gone.checks["logo_missing"], r_gone.metrics
+    assert r_gone.checks["logo_missing"] and not r_gone.checks["logo_present"], r_gone.metrics
 
 
 def test_source_error(tmp_path):
@@ -107,3 +107,16 @@ def test_ap_slate_counts_as_frozen_despite_clock(tmp_path):
     a = make(tmp_path)
     a.analyze(Sample(image=ap_slate("03:53 GMT"), audio_dbfs=-30))
     assert a.analyze(Sample(image=ap_slate("03:54 GMT"), audio_dbfs=-30)).checks["frozen"]
+
+
+def test_ap_logo_appears_on_any_slate(tmp_path):
+    """AP 正常畫面沒有標誌；結束卡（不論文字）左上角出現標誌就要抓到。"""
+    region = [0.0, 0.0, 0.16, 0.2]
+    crop_region(ap_slate(), region).save(tmp_path / "ap_logo.png")
+    a = make(tmp_path, logo_template=str(tmp_path / "ap_logo.png"), logo_region=region)
+    for img in (ap_slate("11:27 GMT", choice="3"), ap_slate(size=(1920, 1080))):
+        assert a.analyze(Sample(image=img, audio_dbfs=-30)).checks["logo_present"]
+    for seed in range(5):
+        r = a.analyze(Sample(image=scene(seed), audio_dbfs=-30))
+        assert not r.checks["logo_present"], r.metrics
+    assert not a.analyze(Sample(image=solid(0), audio_dbfs=-30)).checks["logo_present"]

@@ -6,7 +6,7 @@
 DeckLink Duo 2 (SDI) ──> vMix / OBS（AP 輸入）
                               │  截圖＋音量（API）
                               ▼
-                         APDetecter：全黑／凍結／靜音／結束卡／AP 標誌消失
+                         APDetecter：全黑／凍結／靜音／結束卡／出現 AP 標誌
                               │  切換 Program（API）
                               ▼
                          備援場景 ⇄ AP 場景　＋　webhook 通知、log、存證截圖
@@ -22,7 +22,7 @@ DeckLink Duo 2 (SDI) ──> vMix / OBS（AP 輸入）
 | `black` | 全黑（亮度低且幾乎沒有明暗變化） | 3 秒就切 |
 | `frozen` + `silent` | 畫面凍結在最後一格而且沒聲音（SDI 斷線常見） | 8 秒 |
 | `slate` | 畫面跟 `references/slates/` 裡的結束卡／彩條相似 | 2 秒 |
-| `logo_missing` | AP 角落標誌不見了（換成別的內容） | 5 秒（要先擷取標誌才會啟用） |
+| `logo_present` | 左上角出現 AP 標誌（AP 正常畫面沒有，結束卡才有） | 2 秒（要先擷取標誌才會啟用） |
 | `frozen` | 畫面長時間不動 | 30 秒 |
 | `source_error` | 讀不到 AP 輸入（vMix／OBS 沒回應、輸入名稱錯） | 5 秒 |
 
@@ -90,13 +90,14 @@ python -m apdetecter capture -c config.yaml slate
 
 會存到 `references/slates/`。可以存好幾張（不同的結束卡、彩條、待機畫面）。
 
-如果 AP 畫面角落固定有標誌：先把 `checks.logo_region` 調成標誌所在的區域，在正常畫面時執行：
+**AP 標誌（建議）**：AP 正常直播畫面沒有標誌，結束卡左上角才有。在**結束卡出現時**執行：
 
 ```bat
 python -m apdetecter capture -c config.yaml logo
 ```
 
-再把 `checks.logo_template` 設成 `references/ap_logo.png`。
+再把 `checks.logo_template` 設成 `references/ap_logo.png`。之後不管結束卡上寫什麼字，只要左上角出現 AP 標誌就會切。
+標誌位置不同的話，先調整 `checks.logo_region`。
 
 ### 3. 演練
 
@@ -137,15 +138,16 @@ AP 沒有直播時會送出黑底白字的結束卡（左上 AP 標誌、右上 
 | `slate`（結束卡比對） | ✅ 距離 0.02～0.03，正常畫面是 0.44（門檻 0.12） | **主要的偵測手段**。時鐘跳動、Live Choice 編號不同、畫質壓縮都認得 |
 | `frozen` | ✅ 時鐘跳一分鐘時，畫面差異只有 0.08 | 結束卡沒聲音時，「凍結＋靜音」規則也會在 8 秒內觸發，當作第二道保險 |
 | `black` | ❌ 有白字，不算全黑 | 正常，這張卡本來就不是黑畫面 |
-| `logo_missing` | ❌ 結束卡上也有 AP 標誌 | 標誌偵測只能抓「換成非 AP 的內容」，抓不到結束卡 |
+| `logo_present`（出現 AP 標誌） | ✅ 結束卡 0.96，沒有標誌的正常畫面約 0.13（門檻 0.6） | **最穩的手段**。文字不同的結束卡也是 0.96，不必每種卡都存參考圖 |
 
 做法：在 AP 出現結束卡時執行 `capture slate`，或直接把截圖放進 `references/slates/`（任何解析度都可以）。
-AP 如果有**其他文字不同的卡**（例如 "LIVE COVERAGE HAS ENDED"），請每種各存一張：
-同版型、不同文字的卡，相似度只在門檻邊緣（約 0.12），不能只靠一張參考圖。
+建議 `slate` 與 `logo_present` 兩種都開，互相備援。
+只靠 `slate` 的話，**文字不同的卡**（例如 "LIVE COVERAGE HAS ENDED"）相似度只在門檻邊緣（約 0.12），要每種各存一張；
+`logo_present` 沒有這個問題。
 
 ## 已知限制
 
-- **「跳到不同畫面」需要參考素材**：程式要先知道 AP 的結束卡長什麼樣（`slate`），或 AP 標誌在哪裡（`logo_missing`），才能判斷內容換掉了。沒有素材時只能抓到全黑、凍結、靜音。
+- **「跳到不同畫面」需要參考素材**：程式要先知道 AP 的結束卡長什麼樣（`slate`），或有 AP 標誌的參考圖（`logo_present`），才能判斷內容換掉了。沒有素材時只能抓到全黑、凍結、靜音。
 - vMix 的音量計（`meterF1/F2`）可能受 AP 輸入的音量推桿或靜音影響。請不要把 AP 輸入靜音，正式使用前請實測。
 - OBS 的音量來自 obs-websocket 的 `InputVolumeMeters` 事件。AP 來源沒有送出音訊時，會被視為靜音。
 - vMix 的 `SnapshotInput` 截圖需要寫入磁碟，每秒一次對 SSD 沒有問題。

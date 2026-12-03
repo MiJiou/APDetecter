@@ -4,7 +4,7 @@
   python -m apdetecter run -c config.yaml --dry-run  演練（只記錄不切換）
   python -m apdetecter monitor -c config.yaml      只顯示即時數值，用來校正門檻
   python -m apdetecter capture -c config.yaml slate 結束卡1.png
-  python -m apdetecter capture -c config.yaml logo  ap_logo.png
+  python -m apdetecter capture -c config.yaml logo  ap_logo.png   （結束卡出現時執行）
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pc = sub.add_parser("capture", help="從目前 AP 畫面擷取參考圖")
     pc.add_argument("-c", "--config", default="config.yaml")
-    pc.add_argument("kind", choices=["slate", "logo"], help="slate＝結束卡／彩條整張畫面；logo＝AP 角落標誌")
+    pc.add_argument("kind", choices=["slate", "logo"], help="slate＝結束卡／彩條整張畫面；logo＝結束卡左上角的 AP 標誌（請在結束卡出現時擷取）")
     pc.add_argument("output", nargs="?", help="輸出檔名（可省略）")
 
     args = p.parse_args(argv)

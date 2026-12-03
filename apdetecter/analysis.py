@@ -66,7 +66,7 @@ def _ncc(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def logo_score(img: Image.Image, template: Image.Image, region: list[float], shift: int = 3) -> float:
-    """在指定區域內找 AP 標誌，回傳最高的正規化相關係數（-1～1，越接近 1 越像）。
+    """在指定區域內找標誌，回傳最高的正規化相關係數（-1～1，越接近 1 越像）。
 
     參考圖本身就是從同一區域截下來的，所以只需要在 ±shift 像素內微調位置。
     """
@@ -179,8 +179,10 @@ class Analyzer:
         if self.logo is not None:
             score = logo_score(sample.image, self.logo, c.logo_region)
             res.metrics["logo_score"] = round(score, 3)
-            res.checks["logo_missing"] = score < c.logo_min_score
+            res.checks["logo_present"] = score >= c.logo_min_score
+            res.checks["logo_missing"] = not res.checks["logo_present"]
         else:
+            res.checks["logo_present"] = False
             res.checks["logo_missing"] = False
 
         return res

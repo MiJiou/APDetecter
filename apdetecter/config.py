@@ -55,10 +55,11 @@ class ChecksConfig:
     # 結束卡／彩條比對：參考圖資料夾，與相似度門檻（漢明距離比例，越小越嚴格）
     slate_dir: str = "references/slates"
     slate_max_distance: float = 0.12
-    # AP 角落標誌偵測（選用）：參考圖與所在區域（以畫面比例表示 x, y, w, h）
+    # 標誌偵測（選用）：參考圖與所在區域（以畫面比例表示 x, y, w, h）
+    # AP 正常畫面沒有標誌、結束卡左上角才有，所以預設規則用 logo_present（出現標誌就切）
     logo_template: str = ""
     logo_region: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.16, 0.2])  # AP 標誌在左上角
-    logo_min_score: float = 0.55
+    logo_min_score: float = 0.6
 
 
 @dataclass
@@ -75,7 +76,7 @@ def _default_rules() -> list[Rule]:
         Rule("訊號全黑", ["black"], 3),
         Rule("畫面凍結且靜音", ["frozen", "silent"], 8),
         Rule("出現結束卡／彩條", ["slate"], 2),
-        Rule("AP 標誌消失", ["logo_missing"], 5),
+        Rule("出現 AP 標誌（結束卡）", ["logo_present"], 2),
         Rule("畫面長時間凍結", ["frozen"], 30),
         Rule("讀不到 AP 輸入", ["source_error"], 5),
     ]
@@ -119,7 +120,7 @@ class Config:
     notify: NotifyConfig = field(default_factory=NotifyConfig)
 
 
-KNOWN_CHECKS = {"black", "frozen", "silent", "slate", "logo_missing", "source_error"}
+KNOWN_CHECKS = {"black", "frozen", "silent", "slate", "logo_present", "logo_missing", "source_error"}
 
 
 def _build(cls: type, data: dict[str, Any] | None, path: str) -> Any:

@@ -34,21 +34,22 @@ checks:
   silence_dbfs: -60       # 音量 ≤ 此值視為靜音
   slate_dir: references/slates   # 放 AP 結束卡／彩條的截圖
   slate_max_distance: 0.12
-  # AP 角落標誌（選用）：先用 `capture logo` 擷取再打開
-  # 注意：AP 的結束卡「PLEASE MONITOR WEBSITE…」左上角也有 AP 標誌，
-  # 所以標誌偵測抓不到結束卡（那要靠 slate），只能抓「換成非 AP 的內容」。
+  # AP 標誌偵測（建議開啟）：AP 正常直播畫面沒有標誌，結束卡左上角才有。
+  # 在「結束卡出現時」執行 `capture logo` 擷取標誌，再把下面這行打開。
+  # 好處：不管結束卡上寫什麼字，只要出現 AP 標誌就抓得到。
   logo_template: ""                  # 例如 references/ap_logo.png
   logo_region: [0.0, 0.0, 0.16, 0.2]   # x, y, 寬, 高（畫面比例），AP 標誌在左上角
-  logo_min_score: 0.55
+  logo_min_score: 0.6                # 實測：結束卡約 0.96，沒有標誌的正常畫面約 0.13
 
 # ---------------------------------------------------------------- 觸發規則
 # all_of 內的檢查「同時成立」並持續 seconds 秒，就切到備援。
-# 可用的檢查：black、frozen、silent、slate、logo_missing、source_error
+# 可用的檢查：black、frozen、silent、slate、logo_present、logo_missing、source_error
+#   logo_present＝出現標誌；logo_missing＝標誌不見（適用於「正常畫面才有標誌」的訊號源）
 rules:
   - { name: "訊號全黑",         all_of: [black],          seconds: 3 }
   - { name: "畫面凍結且靜音",   all_of: [frozen, silent], seconds: 8 }
   - { name: "出現結束卡／彩條", all_of: [slate],          seconds: 2 }
-  - { name: "AP 標誌消失",      all_of: [logo_missing],   seconds: 5 }
+  - { name: "出現 AP 標誌（結束卡）", all_of: [logo_present], seconds: 2 }
   - { name: "畫面長時間凍結",   all_of: [frozen],         seconds: 30 }
   - { name: "讀不到 AP 輸入",   all_of: [source_error],   seconds: 5 }
   # 單純靜音預設不切（聽證會休會常會沒聲音）；需要的話再加：
