@@ -22,21 +22,49 @@ from .config import load_config
 from .runner import Notifier, Runner
 
 
-def setup_logging(log_dir: str | None, verbose: bool) -> None:
+log = logging.getLogger("apdetecter")
+
+
+def setup_logging(log_dir: str | None, verbose: bool, console_level: int | None = None) -> None:
+    """verbose：每秒的檢查數值也記錄（DEBUG）。沒有視窗（pythonw）時只寫檔案。"""
     root = logging.getLogger()
-    root.setLevel(logging.INFO if verbose else logging.WARNING)
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
-    sh = logging.StreamHandler(sys.stdout)
-    sh.setFormatter(fmt)
-    root.addHandler(sh)
+    if sys.stdout is not None:  # pythonw 沒有視窗，sys.stdout 是 None
+        sh = logging.StreamHandler(sys.stdout)
+        sh.setFormatter(fmt)
+        sh.setLevel(console_level if console_level is not None else (logging.DEBUG if verbose else logging.INFO))
+        root.addHandler(sh)
     if log_dir:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
         fh = TimedRotatingFileHandler(Path(log_dir) / "apdetecter.log", when="midnight", backupCount=30, encoding="utf-8")
         fh.setFormatter(fmt)
-        fh.setLevel(logging.INFO)
-        root.setLevel(logging.INFO)
+        fh.setLevel(logging.DEBUG if verbose else logging.INFO)
         root.addHandler(fh)
-        sh.setLevel(logging.INFO if verbose else logging.WARNING)
+
+
+class AlreadyRunning(RuntimeError):
+    pass
+
+
+def acquire_lock(path: Path):
+    """同一份設定檔只能有一個程式在切換場景，避免兩個程式搶著切。程式結束時自動解鎖。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(path, "a+")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        fh.close()
+        raise AlreadyRunning(f"已經有一個 APDetecter 在使用 {path.stem.replace('apdetecter-', '')} 執行中（請先用 stop.bat 停止）") from exc
+    return fh
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
@@ -101,24 +129,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "capture":
         return cmd_capture(args)
 
-    cfg = load_config(args.config)
-    try:
-        Analyzer(cfg.checks)  # 先檢查參考圖、OCR 是否就緒，有問題就在啟動時講清楚
-    except Exception as exc:  # noqa: BLE001
-        print(f"啟動失敗：{exc}")
-        return 1
     if args.cmd == "monitor":
         setup_logging(None, verbose=True)
+    else:
+        setup_logging(args.log_dir, verbose=args.verbose)
+
+    lock = None
+    try:
+        if args.cmd == "run":
+            lock = acquire_lock(Path(args.log_dir) / f"apdetecter-{Path(args.config).stem}.lock")
+        cfg = load_config(args.config)
+        Analyzer(cfg.checks)  # 先檢查參考圖、OCR 是否就緒，有問題就在啟動時講清楚
+    except Exception as exc:  # noqa: BLE001
+        # 沒有視窗時看不到 print，所以也寫進 log 檔
+        log.error("啟動失敗：%s", exc)
+        return 1
+
+    if args.cmd == "monitor":
         runner = Runner(cfg, make_adapter(cfg), lambda: Analyzer(cfg.checks), monitor_only=True)
     else:
         if args.dry_run:
             cfg.behavior.dry_run = True
-        setup_logging(args.log_dir, verbose=args.verbose)
         runner = Runner(cfg, make_adapter(cfg), lambda: Analyzer(cfg.checks), Notifier(cfg.notify.webhook_url, cfg.notify.prefix))
     try:
         runner.run_forever()
     except KeyboardInterrupt:
-        print("\n已停止")
+        log.info("已停止")
+    finally:
+        if lock is not None:
+            lock.close()
     return 0
 
 

@@ -70,6 +70,8 @@ class Runner:
         self.detector = Detector(cfg.rules, cfg.behavior, self.current.name, adapter.fallback_name)
         self.last_sample: Sample | None = None
         self._idle_logged = False
+        self.heartbeat_s = 600.0  # 每 10 分鐘在 log 寫一行「運作中」，方便確認程式還活著
+        self._next_heartbeat = 0.0
 
     def _save_evidence(self, kind: str) -> None:
         d = self.cfg.behavior.evidence_dir
@@ -148,7 +150,12 @@ class Runner:
         sample = self.adapter.sample(feed.source, on_air=on_air)
         self.last_sample = sample
         analysis = self.analyzers[feed.name].analyze(sample)
-        log.info("%s %s %s", self.detector.state.value, feed.name, format_metrics(analysis))
+        line = f"{self.detector.state.value} {feed.name} {format_metrics(analysis)}"
+        log.debug("%s", line)
+        now = self.clock()
+        if now >= self._next_heartbeat:
+            self._next_heartbeat = now + self.heartbeat_s
+            log.info("運作中：%s", line)
 
         events = self.detector.step(self.clock(), analysis.active(), program)
         for ev in events:

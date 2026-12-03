@@ -144,9 +144,26 @@ python -m apdetecter run -c config.yaml --dry-run -v
 python -m apdetecter run -c config.yaml
 ```
 
-- log 存在 `logs/apdetecter.log`，每天換一個檔、保留 30 天。
+- log 存在 `logs/apdetecter.log`，每天換一個檔、保留 30 天。平常只記錄切換、每 10 分鐘一行「運作中」；加 `-v` 才會記錄每秒的數值。
 - 每次切換的截圖存在 `logs/evidence/`。
 - 想開機自動執行，可以用 Windows「工作排程器」在登入時執行 bat 檔。
+
+## 背景執行（沒有視窗）
+
+| 檔案 | 用途 |
+|---|---|
+| `start-obs-hidden.bat` | 在背景啟動 OBS 用的監看（正式模式），不會留下視窗 |
+| `start-vmix-hidden.bat` | 同上，vMix 用 |
+| `status.bat` | 查看有沒有在執行、正式還是演練模式、最近 20 行紀錄 |
+| `stop.bat` | 停止所有 APDetecter（背景的、有視窗的都會停） |
+
+- 雙擊 `start-obs-hidden.bat` 後，會跳出一個小視窗顯示「已在背景執行」，5 秒後自動關閉。
+- 同一份設定檔**不能同時開兩個**：已經在跑時再啟動會被拒絕，避免兩個程式搶著切場景。
+- 背景執行時，log 每 10 分鐘會寫一行「運作中」；切換時會寫 WARNING。
+- 啟動失敗（例如設定檔打錯）會寫進 `logs\apdetecter.log`，`status.bat` 也看得到。
+
+**開機自動啟動**：按 `Win + R`，輸入 `shell:startup` 按 Enter，會打開「啟動」資料夾。
+對 `start-obs-hidden.bat` 按右鍵 →「建立捷徑」，把捷徑移到這個資料夾。之後登入 Windows 就會自動在背景執行。
 
 ## 開發
 
