@@ -108,7 +108,15 @@ def cmd_capture(args: argparse.Namespace) -> int:
 def cmd_outputs(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     if cfg.target != "obs":
-        print("vMix 用的是 StopStreaming，會停止 vMix 所有串流通道，不需要這個檢查")
+        adapter = make_adapter(cfg)
+        try:
+            for name, on in adapter.streaming_status().items():
+                print(f"{name}：{'推流中' if on else '未推流'}（中斷時會一起停）")
+        except Exception as exc:  # noqa: BLE001
+            print(f"讀取失敗：{exc}")
+            return 1
+        finally:
+            adapter.close()
         return 0
     from .adapters.obs import MAIN_STREAM_OUTPUTS, is_stream_output
 
@@ -134,7 +142,7 @@ def _print_active_streams(adapter) -> list[str]:
     names = []
     for o in adapter.list_outputs():
         name, kind = o.get("outputName", ""), o.get("outputKind", "")
-        if o.get("outputActive") and (name in MAIN_STREAM_OUTPUTS or is_stream_output(name, kind)):
+        if o.get("outputActive") and (kind == "vmix_stream" or name in MAIN_STREAM_OUTPUTS or is_stream_output(name, kind)):
             names.append(name)
     print("  正在推流：" + ("、".join(names) if names else "（沒有）"))
     return names
@@ -146,14 +154,11 @@ def cmd_stop_streams(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     adapter = make_adapter(cfg)
     try:
-        if cfg.target == "obs":
-            print("中斷前：")
-            if not _print_active_streams(adapter):
-                print("目前沒有正在推流的串流，請先開始一個測試串流再執行。")
-                return 1
-            print("  （錄影、虛擬攝影機不會被停）")
-        else:
-            print("vMix：會停止所有串流通道。")
+        print("中斷前：")
+        if not _print_active_streams(adapter):
+            print("目前沒有正在推流的串流，請先開始一個測試串流再執行。")
+            return 1
+        print("  （錄影、虛擬攝影機不會被停）" if cfg.target == "obs" else "  （vMix 會停止所有串流通道；錄影、外部輸出不會停）")
         if not args.yes:
             ans = input("⚠️ 確定要中斷上面這些串流嗎？串流停掉就接不回來。輸入 yes 確認：").strip().lower()
             if ans != "yes":
@@ -161,14 +166,13 @@ def cmd_stop_streams(args: argparse.Namespace) -> int:
                 return 1
         stopped = adapter.stop_streams()
         print("已送出中斷：" + ("、".join(stopped) if stopped else "（沒有）"))
-        if cfg.target == "obs":
-            time.sleep(2)
-            print("中斷後（2 秒後檢查）：")
-            remaining = _print_active_streams(adapter)
-            if remaining:
-                print("⚠️ 上面這些還在推流，程式停不掉，請截圖回報。")
-                return 1
-            print("✅ 全部串流都已中斷。")
+        time.sleep(2)
+        print("中斷後（2 秒後檢查）：")
+        remaining = _print_active_streams(adapter)
+        if remaining:
+            print("⚠️ 上面這些還在推流，程式停不掉，請截圖回報。")
+            return 1
+        print("✅ 全部串流都已中斷。")
         return 0
     except Exception as exc:  # noqa: BLE001
         print(f"中斷失敗：{exc}")

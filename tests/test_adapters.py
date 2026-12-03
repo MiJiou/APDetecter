@@ -28,17 +28,17 @@ VMIX_XML = """<vmix><version>27.0.0.49</version>
 <input key="b" number="2" type="Image" title="備援" state="Paused">備援</input>
 </inputs>
 <active>{active}</active><preview>2</preview>
-<streaming channel1="True" channel2="False">True</streaming>
+<streaming channel1="{s1}" channel2="False" channel3="False">{s1}</streaming>
 </vmix>"""
 
 
 def test_parse_state():
-    prog, db, found = parse_state(VMIX_XML.format(m1="0.001", m2="0.0005", active=1), "AP")
+    prog, db, found = parse_state(VMIX_XML.format(m1="0.001", m2="0.0005", active=1, s1="True"), "AP")
     assert prog == "AP" and found
     assert abs(db - (-60)) < 1e-6
-    prog, db, found = parse_state(VMIX_XML.format(m1="0", m2="0", active=2), "AP")
+    prog, db, found = parse_state(VMIX_XML.format(m1="0", m2="0", active=2, s1="True"), "AP")
     assert prog == "備援" and db == -math.inf
-    _, _, found = parse_state(VMIX_XML.format(m1="0", m2="0", active=1), "不存在")
+    _, _, found = parse_state(VMIX_XML.format(m1="0", m2="0", active=1, s1="True"), "不存在")
     assert not found
 
 
@@ -46,6 +46,7 @@ class FakeVMix:
     def __init__(self):
         self.active = 1
         self.meter = 0.1
+        self.streaming = True
         self.frame = scene(1)
         self.calls = []
         fake = self
@@ -63,7 +64,9 @@ class FakeVMix:
                     fake.frame.save(q["Value"], "JPEG")
                 elif fn in ("Fade", "CutDirect"):
                     fake.active = 1 if q["Input"] == "AP" else 2
-                body = VMIX_XML.format(m1=fake.meter, m2=fake.meter, active=fake.active).encode()
+                elif fn == "StopStreaming":
+                    fake.streaming = False
+                body = VMIX_XML.format(m1=fake.meter, m2=fake.meter, active=fake.active, s1=fake.streaming).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/xml")
                 self.end_headers()
@@ -428,8 +431,10 @@ def test_vmix_stop_streams(tmp_path):
     fake = FakeVMix()
     try:
         a = VMixAdapter(VMixConfig(api_url=fake.url, snapshot_path=str(tmp_path / "s.jpg")))
+        assert a.streaming_status() == {"串流 1": True, "串流 2": False, "串流 3": False}
         assert a.stop_streams() == ["vMix 全部串流"]
         assert fake.calls[-1] == {"Function": "StopStreaming"}
+        assert a.streaming_status() == {"串流 1": False, "串流 2": False, "串流 3": False}
     finally:
         fake.close()
 
@@ -445,3 +450,30 @@ def test_cli_stop_streams(fake_obs, tmp_path, capsys):
     assert active_outputs(fake_obs) == {"adv_file_output", "virtualcam_output"}
     # 沒有串流時不會亂停
     assert main(["stop-streams", "-c", str(cfg), "--yes"]) == 1
+
+
+def test_vmix_snapshot_folder_created(tmp_path):
+    fake = FakeVMix()
+    try:
+        a = VMixAdapter(VMixConfig(api_url=fake.url, snapshot_path=str(tmp_path / "新資料夾" / "snap.jpg"), snapshot_wait_ms=20))
+        s = a.sample("AP")
+        assert s.image is not None, s.error
+    finally:
+        fake.close()
+
+
+def test_vmix_two_feeds_and_cli_stop(tmp_path, capsys):
+    """vMix 兩路：只檢查正在播的輸入；CLI 中斷串流後確認狀態。"""
+    from apdetecter.__main__ import main
+
+    fake = FakeVMix()
+    try:
+        cfg = tmp_path / "config-vmix.yaml"
+        cfg.write_text(f"target: vmix\nvmix:\n  api_url: {fake.url}\n  snapshot_path: '{tmp_path / 's.jpg'}'\n"
+                       "  feeds:\n    - { input: \"AP\" }\n    - { input: \"備援2\" }\n", encoding="utf-8")
+        assert main(["stop-streams", "-c", str(cfg), "--yes"]) == 0
+        out = capsys.readouterr().out
+        assert "串流 1" in out and "全部串流都已中斷" in out
+        assert not fake.streaming
+    finally:
+        fake.close()

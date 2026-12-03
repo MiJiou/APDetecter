@@ -50,6 +50,18 @@ def parse_state(xml_text: str | bytes, input_title: str) -> tuple[str | None, fl
     return program, dbfs, True
 
 
+def parse_streaming(xml_text: str | bytes) -> dict[str, bool]:
+    """解析 <streaming>：新版帶 channel1/2/3 屬性，舊版只有 True/False。"""
+    root = ET.fromstring(xml_text)
+    node = root.find("streaming")
+    if node is None:
+        return {}
+    channels = {k: v for k, v in node.attrib.items() if k.lower().startswith("channel")}
+    if channels:
+        return {f"串流 {k[7:]}": v.strip().lower() == "true" for k, v in sorted(channels.items())}
+    return {"串流": (node.text or "").strip().lower() == "true"}
+
+
 class VMixAdapter(Adapter):
     def __init__(self, cfg: VMixConfig, session: requests.Session | None = None):
         self.cfg = cfg
@@ -69,6 +81,9 @@ class VMixAdapter(Adapter):
 
     def _snapshot(self, source: str) -> bytes:
         path = self.cfg.snapshot_path
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)  # vMix 不會自己建資料夾
         requested = time.time()
         self._get({"Function": "SnapshotInput", "Input": source, "Value": path})
         deadline = requested + max(1.0, self.cfg.snapshot_wait_ms / 1000 * 4)
@@ -112,6 +127,13 @@ class VMixAdapter(Adapter):
             log.warning("讀取 vMix Program 失敗：%s", exc)
             self._program = None
         return self._program
+
+    def streaming_status(self) -> dict[str, bool]:
+        """各串流通道是否在推流，例如 {"串流 1": True, "串流 2": False}。"""
+        return parse_streaming(self._get())
+
+    def list_outputs(self) -> list[dict]:
+        return [{"outputName": k, "outputKind": "vmix_stream", "outputActive": v} for k, v in self.streaming_status().items()]
 
     def stop_streams(self) -> list[str]:
         # 不帶參數的 StopStreaming 會停止所有串流通道

@@ -1,0 +1,46 @@
+# APDetecter vMix 版設定檔範例
+# 複製成 config-vmix.yaml 後修改。沒寫到的欄位都用預設值（見 config.example.yaml）。
+
+target: vmix
+
+vmix:
+  api_url: "http://127.0.0.1:8088/api"   # vMix「Settings → Web Controller」，預設 8088
+
+  # 每一路 AP 的輸入標題，要和 http://127.0.0.1:8088/api 裡 <input title="..."> 完全一致
+  # 程式只檢查「Program 正在播的那一路」，異常切備援、恢復後切回原本那一路
+  feeds:
+    - { input: "AP1" }
+    - { input: "AP2" }
+
+  fallback_input: "備援"        # 異常時切過去的輸入（例如 SETN 圖片）
+  transition: Fade              # 切換方式：Fade（淡入淡出）或 CutDirect（直接切）
+  transition_duration_ms: 300
+  snapshot_path: 'C:\APDetecter\snap\ap.jpg'   # vMix 截圖暫存檔（程式會自動建資料夾）
+
+checks:
+  # 讀字（需要安裝 Tesseract OCR）
+  ocr_enabled: true
+  tesseract_cmd: 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+  # AP 標誌：在結束卡出現時執行
+  #   python -m apdetecter capture -c config-vmix.yaml logo --source "AP1"
+  # 再把下一行的 # 拿掉
+  # logo_template: references/ap_logo.png
+
+# AP 的地圖、靜態畫面常常不動又沒聲音，所以不用「凍結」相關規則
+rules:
+  - { name: "訊號全黑",               all_of: [black],        seconds: 3 }
+  - { name: "出現結束卡／彩條",       all_of: [slate],        seconds: 2 }
+  - { name: "出現 AP 標誌（結束卡）", all_of: [logo_present], seconds: 2 }
+  - { name: "出現 AP 結束卡文字",     all_of: [text],         seconds: 2 }
+  - { name: "讀不到 AP 輸入",         all_of: [source_error], seconds: 5 }
+
+behavior:
+  recover_seconds: 10         # AP 恢復後穩定幾秒才切回
+  # 切到備援後自動中斷所有串流（vMix 全部串流通道）
+  # ⚠️ 串流停掉就接不回來，請先用演練模式確認判斷正確再改成 true
+  stop_streams: false
+  stop_streams_after_s: 30
+
+notify:
+  webhook_url: ""
+  prefix: "[vMix導播機]"

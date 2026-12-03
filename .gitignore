@@ -5,6 +5,7 @@ logs/
 config.yaml
 config-*.yaml
 !config.example.yaml
+!config-vmix.example.yaml
 references/slates/*
 !references/slates/.gitkeep
 references/ap_logo.png

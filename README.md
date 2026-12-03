@@ -83,6 +83,8 @@ obs:
 
 ### vMix 端設定
 
+> vMix 請用 **`config-vmix.example.yaml`** 當範本（複製成 `config-vmix.yaml`），裡面只有 vMix 需要的設定。
+
 - 「Settings → Web Controller」：確認已啟用（預設 8088）。有設密碼的話，請勾選允許本機軟體免登入。
 - 新增一個**備援輸入**（圖片、影片循環或 Colour），標題填進 `fallback_input`。
 - 建立 `snapshot_path` 所在的資料夾，例如 `C:\APDetecter\`。APDetecter 要跟 vMix 在**同一台電腦**執行，才讀得到截圖檔。
