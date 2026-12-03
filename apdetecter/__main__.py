@@ -17,7 +17,7 @@ from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
 from .adapters import make_adapter
-from .analysis import Analyzer, crop_region
+from .analysis import Analyzer, crop_region, trim_logo
 from .config import load_config
 from .runner import Notifier, Runner
 
@@ -57,7 +57,11 @@ def cmd_capture(args: argparse.Namespace) -> int:
     else:
         out = Path(args.output or "references/ap_logo.png")
         out.parent.mkdir(parents=True, exist_ok=True)
-        crop_region(sample.image, cfg.checks.logo_region).save(out)
+        logo = trim_logo(crop_region(sample.image, cfg.checks.logo_region))
+        if logo is None:
+            print("左上角找不到標誌（整塊都是黑的），請在結束卡出現時再試，或調整 checks.logo_region")
+            return 1
+        logo.save(out)
         print(f"已存 AP 標誌參考圖：{out}（區域 {cfg.checks.logo_region}）")
         print(f"請在設定檔填 checks.logo_template: {out.as_posix()}")
     return 0

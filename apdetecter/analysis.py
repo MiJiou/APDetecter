@@ -65,20 +65,141 @@ def _ncc(a: np.ndarray, b: np.ndarray) -> float:
     return float((a * b).sum()) / denom
 
 
-def logo_score(img: Image.Image, template: Image.Image, region: list[float], shift: int = 3) -> float:
-    """在指定區域內找標誌，回傳最高的正規化相關係數（-1～1，越接近 1 越像）。
+LOGO_FRAME_W = 480  # 標誌搜尋時，把整張畫面視為這個寬度（16:9）
+LOGO_MIN_FRAC, LOGO_MAX_FRAC, LOGO_SCALES = 0.025, 0.20, 16  # 標誌寬度佔畫面寬度的範圍
 
-    參考圖本身就是從同一區域截下來的，所以只需要在 ±shift 像素內微調位置。
+
+def _largest_component(mask: np.ndarray) -> tuple[int, int, int, int] | None:
+    """回傳最大連通區塊的外框 (x0, y0, x1, y1)。"""
+    from collections import deque
+
+    h, w = mask.shape
+    seen = np.zeros_like(mask, dtype=bool)
+    best: tuple[int, tuple[int, int, int, int]] | None = None
+    for sy, sx in zip(*np.nonzero(mask)):
+        if seen[sy, sx]:
+            continue
+        q = deque([(sy, sx)])
+        seen[sy, sx] = True
+        n, x0, y0, x1, y1 = 0, sx, sy, sx, sy
+        while q:
+            y, x = q.popleft()
+            n += 1
+            x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    q.append((ny, nx))
+        if best is None or n > best[0]:
+            best = (n, (int(x0), int(y0), int(x1) + 1, int(y1) + 1))
+    return best[1] if best else None
+
+
+def trim_logo(img: Image.Image, threshold: int = 128, pad: int = 1) -> Image.Image | None:
+    """只留下最大的那塊亮色區域（AP 標誌的白底），裁掉黑邊與旁邊的文字、時鐘。"""
+    small = img
+    scale = 1.0
+    if img.width > 400:  # 大圖先縮小再找連通區塊，速度快很多
+        scale = img.width / 400
+        small = img.resize((400, max(1, int(img.height / scale))), Image.BILINEAR)
+    g = np.asarray(small.convert("L"))
+    box = _largest_component(g > threshold)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = (int(round(v * scale)) for v in box)
+    x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
+    x1, y1 = min(img.width, x1 + pad), min(img.height, y1 + pad)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    return img.crop((x0, y0, x1, y1))
+
+
+def _box_sum(ii: np.ndarray, h: int, w: int) -> np.ndarray:
+    return ii[h:, w:] - ii[:-h, w:] - ii[h:, :-w] + ii[:-h, :-w]
+
+
+@dataclass
+class LogoMatch:
+    score: float       # 通過驗證的最高相關係數（沒有通過驗證＝0）
+    raw: float         # 不看驗證的最高相關係數
+    saturation: float  # 最佳位置的平均彩度（0～255，黑白標誌很低）
+    surround: float    # 最佳位置周圍一圈的平均亮度（AP 卡是黑底，很低）
+
+
+def logo_match(
+    img: Image.Image,
+    template: Image.Image,
+    region: list[float],
+    max_saturation: float = 255.0,
+    max_surround: float = 255.0,
+) -> LogoMatch:
+    """在指定區域內用多種大小搜尋標誌。
+
+    AP 不同版型的卡，標誌大小與位置不同，所以不假設固定尺寸。
+    單看形狀，有紋理的畫面（例如地圖）偶爾會湊巧很像，所以再驗證兩件事：
+    標誌本身是黑白的（彩度低）、周圍是黑底（亮度低）。
     """
-    tw, th = 96, max(8, int(96 * template.height / max(1, template.width)))
-    t = np.asarray(template.convert("L").resize((tw, th), Image.BILINEAR), dtype=np.float32)
-    area = crop_region(img, region).convert("L").resize((tw + 2 * shift, th + 2 * shift), Image.BILINEAR)
-    a = np.asarray(area, dtype=np.float32)
-    best = -1.0
-    for dy in range(0, 2 * shift + 1):
-        for dx in range(0, 2 * shift + 1):
-            best = max(best, _ncc(a[dy:dy + th, dx:dx + tw], t))
+    frame_h = LOGO_FRAME_W * 9 // 16
+    _, _, w, h = region
+    aw, ah = max(8, int(w * LOGO_FRAME_W)), max(8, int(h * frame_h))
+    rgb = np.asarray(crop_region(img, region).convert("RGB").resize((aw, ah), Image.BILINEAR), dtype=np.float32)
+    area = rgb.mean(axis=2)
+    sat_map = rgb.max(axis=2) - rgb.min(axis=2)
+    a64 = area.astype(np.float64)
+    ii = np.pad(a64.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    ii2 = np.pad((a64 * a64).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    iis = np.pad(sat_map.astype(np.float64).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+
+    tg = np.asarray(template.convert("RGB"), dtype=np.float32).mean(axis=2)
+    timg = Image.fromarray(tg.astype(np.uint8))
+    aspect = timg.height / max(1, timg.width)
+    best = LogoMatch(0.0, -1.0, 0.0, 0.0)
+    best_raw_info: tuple[float, float, float] | None = None
+    for frac in np.geomspace(LOGO_MIN_FRAC, LOGO_MAX_FRAC, LOGO_SCALES):
+        tw = int(round(frac * LOGO_FRAME_W))
+        th = int(round(tw * aspect))
+        if tw < 8 or th < 6 or tw > aw or th > ah:
+            continue
+        t = np.asarray(timg.resize((tw, th), Image.BILINEAR), dtype=np.float32)
+        t0 = t - t.mean()
+        tnorm = float(np.sqrt((t0 * t0).sum()))
+        if tnorm < 1e-6:
+            continue
+        win = np.lib.stride_tricks.sliding_window_view(area, (th, tw))
+        num = np.einsum("yxij,ij->yx", win, t0, optimize=True)
+        n = th * tw
+        s, s2 = _box_sum(ii, th, tw), _box_sum(ii2, th, tw)
+        var = np.maximum(s2 - s * s / n, 0.0)
+        # 幾乎沒有明暗變化的區塊（純黑、純色）不可能是標誌
+        ncc = np.where(var / n > 25.0, num / (np.sqrt(var) * tnorm + 1e-9), -1.0)
+        sat = _box_sum(iis, th, tw) / n
+        # 周圍一圈：往外擴 pad 的框減掉標誌本身
+        pad = max(2, tw // 4)
+        ap = np.pad(a64, pad, mode="constant")  # 畫面外當黑色（標誌貼邊時周圍才不會被誤算成亮的）
+        iip = np.pad(ap.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        outer = _box_sum(iip, th + 2 * pad, tw + 2 * pad)
+        surround = (outer - s) / ((th + 2 * pad) * (tw + 2 * pad) - n)
+
+        y, x = np.unravel_index(int(ncc.argmax()), ncc.shape)
+        if ncc[y, x] > best.raw:
+            best.raw = float(ncc[y, x])
+            best_raw_info = (float(sat[y, x]), float(surround[y, x]), 0.0)
+        ok = (sat <= max_saturation) & (surround <= max_surround)
+        if ok.any():
+            v = np.where(ok, ncc, -1.0)
+            y, x = np.unravel_index(int(v.argmax()), v.shape)
+            if v[y, x] > best.score:
+                best.score = float(v[y, x])
+                best.saturation, best.surround = float(sat[y, x]), float(surround[y, x])
+    if best.score <= 0 and best_raw_info is not None:
+        best.saturation, best.surround = best_raw_info[0], best_raw_info[1]
+    best.score = max(best.score, 0.0)
     return best
+
+
+def logo_score(img: Image.Image, template: Image.Image, region: list[float]) -> float:
+    """只看形狀的相似度（不做顏色與背景驗證）。"""
+    return logo_match(img, template, region).raw
 
 
 @dataclass
@@ -128,7 +249,8 @@ class Analyzer:
             p = Path(cfg.logo_template)
             p = p if p.is_absolute() else base / p
             with Image.open(p) as img:
-                self.logo = img.convert("RGB")
+                full = img.convert("RGB")
+            self.logo = trim_logo(full) or full
         self._prev: np.ndarray | None = None
 
     def analyze(self, sample: Sample) -> Analysis:
@@ -177,9 +299,10 @@ class Analyzer:
             res.checks["slate"] = False
 
         if self.logo is not None:
-            score = logo_score(sample.image, self.logo, c.logo_region)
-            res.metrics["logo_score"] = round(score, 3)
-            res.checks["logo_present"] = score >= c.logo_min_score
+            m = logo_match(sample.image, self.logo, c.logo_region, c.logo_max_saturation, c.logo_max_surround_luma)
+            res.metrics["logo_score"] = round(m.score, 3)
+            res.metrics["logo_raw"] = round(m.raw, 3)
+            res.checks["logo_present"] = m.score >= c.logo_min_score
             res.checks["logo_missing"] = not res.checks["logo_present"]
         else:
             res.checks["logo_present"] = False

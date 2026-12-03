@@ -58,8 +58,11 @@ class ChecksConfig:
     # 標誌偵測（選用）：參考圖與所在區域（以畫面比例表示 x, y, w, h）
     # AP 正常畫面沒有標誌、結束卡左上角才有，所以預設規則用 logo_present（出現標誌就切）
     logo_template: str = ""
-    logo_region: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.16, 0.2])  # AP 標誌在左上角
+    logo_region: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.25, 0.3])  # 搜尋範圍：左上角
     logo_min_score: float = 0.6
+    # 驗證：標誌本身要接近黑白（彩度 0～255），周圍要是黑底（亮度 0～255）；設 255 等於不驗證
+    logo_max_saturation: float = 40.0
+    logo_max_surround_luma: float = 50.0
 
 
 @dataclass

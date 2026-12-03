@@ -40,12 +40,28 @@ def with_logo(img: Image.Image) -> Image.Image:
     return img
 
 
+def draw_ap_logo(d: ImageDraw.ImageDraw, x: int, y: int, w: int) -> None:
+    """白底黑字「AP」加紅色底線，接近 AP 實際標誌的結構。"""
+    h = int(w * 0.85)
+    d.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
+    s = w / 20
+    # A：兩條斜邊＋橫槓（用多邊形近似）
+    d.polygon([(x + 2 * s, y + 15 * s), (x + 5 * s, y + 3 * s), (x + 8 * s, y + 3 * s), (x + 11 * s, y + 15 * s),
+               (x + 8.5 * s, y + 15 * s), (x + 6.5 * s, y + 7 * s), (x + 4.5 * s, y + 15 * s)], fill=(0, 0, 0))
+    d.rectangle([x + 4.5 * s, y + 10.5 * s, x + 8.5 * s, y + 12 * s], fill=(0, 0, 0))
+    # P
+    d.rectangle([x + 12 * s, y + 3 * s, x + 14 * s, y + 15 * s], fill=(0, 0, 0))
+    d.rectangle([x + 12 * s, y + 3 * s, x + 18 * s, y + 10 * s], fill=(0, 0, 0))
+    d.rectangle([x + 14 * s, y + 5 * s, x + 16 * s, y + 8 * s], fill=(255, 255, 255))
+    d.rectangle([x, y + h + 1, x + w, y + h + max(2, int(s * 1.5))], fill=(220, 30, 30))
+
+
 def ap_slate(clock: str = "03:53 GMT", choice: str = "1", size=(320, 180)) -> Image.Image:
     """模擬 AP 無訊號時的結束卡：黑底、左上 AP 標誌、白字、紅線、右上時鐘。"""
     img = Image.new("RGB", size, (0, 0, 0))
     d = ImageDraw.Draw(img)
     W, H = size
-    d.rectangle([int(0.03 * W), int(0.05 * H), int(0.15 * W), int(0.17 * H)], fill=(255, 255, 255))
+    draw_ap_logo(d, int(0.05 * W), int(0.04 * H), int(0.07 * W))
     d.text((int(0.85 * W), int(0.06 * H)), clock, fill=(180, 180, 180))
     d.rectangle([int(0.05 * W), int(0.30 * H), int(0.11 * W), int(0.31 * H)], fill=(220, 30, 30))
     for i, line in enumerate(["PLEASE MONITOR WEBSITE", "FOR DETAILS OF UPCOMING", "LIVE EVENTS"]):

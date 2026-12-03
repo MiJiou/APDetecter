@@ -3,7 +3,9 @@ import math
 from apdetecter.analysis import Analyzer, Sample, amplitude_to_dbfs, crop_region
 from apdetecter.config import ChecksConfig
 
-from .helpers import ap_slate, bars, scene, solid, with_logo
+from PIL import ImageDraw
+
+from .helpers import ap_slate, bars, draw_ap_logo, scene, solid, with_logo
 
 
 def make(tmp_path, **kw):
@@ -64,15 +66,30 @@ def test_slate_match(tmp_path):
 
 
 def test_logo(tmp_path):
-    region = [0.0, 0.0, 0.16, 0.2]
-    ref = with_logo(scene(5))
-    crop_region(ref, region).save(tmp_path / "logo.png")
-    a = make(tmp_path, logo_template=str(tmp_path / "logo.png"), logo_region=region)
-    # 背景不同，但標誌還在
-    r_ok = a.analyze(Sample(image=with_logo(scene(9)), audio_dbfs=-30))
+    region = [0.0, 0.0, 0.25, 0.3]
+    clean = solid(0)
+    draw_ap_logo(ImageDraw.Draw(clean), 20, 10, 24)
+    clean.crop((16, 6, 48, 38)).save(tmp_path / "logo.png")
+    # 這個測試只看形狀比對（亮背景），關掉黑白與黑底驗證
+    a = make(tmp_path, logo_template=str(tmp_path / "logo.png"), logo_region=region,
+             logo_max_saturation=255, logo_max_surround_luma=255)
+    img = scene(9)
+    draw_ap_logo(ImageDraw.Draw(img), 30, 15, 24)
+    r_ok = a.analyze(Sample(image=img, audio_dbfs=-30))
     assert r_ok.checks["logo_present"] and not r_ok.checks["logo_missing"], r_ok.metrics
     r_gone = a.analyze(Sample(image=scene(9), audio_dbfs=-30))
     assert r_gone.checks["logo_missing"] and not r_gone.checks["logo_present"], r_gone.metrics
+
+
+def test_logo_verification_rejects_colorful_background(tmp_path):
+    """形狀湊巧像、但在彩色亮背景上（正常節目畫面）→ 不算 AP 結束卡。"""
+    region = [0.0, 0.0, 0.25, 0.3]
+    crop_region(ap_slate(), region).save(tmp_path / "ap_logo.png")
+    a = make(tmp_path, logo_template=str(tmp_path / "ap_logo.png"), logo_region=region)
+    img = scene(4)
+    draw_ap_logo(ImageDraw.Draw(img), 20, 10, 24)  # 節目畫面上剛好出現 AP 字樣
+    r = a.analyze(Sample(image=img, audio_dbfs=-30))
+    assert not r.checks["logo_present"], r.metrics
 
 
 def test_source_error(tmp_path):
@@ -111,11 +128,16 @@ def test_ap_slate_counts_as_frozen_despite_clock(tmp_path):
 
 def test_ap_logo_appears_on_any_slate(tmp_path):
     """AP 正常畫面沒有標誌；結束卡（不論文字）左上角出現標誌就要抓到。"""
-    region = [0.0, 0.0, 0.16, 0.2]
+    region = [0.0, 0.0, 0.25, 0.3]
     crop_region(ap_slate(), region).save(tmp_path / "ap_logo.png")
     a = make(tmp_path, logo_template=str(tmp_path / "ap_logo.png"), logo_region=region)
     for img in (ap_slate("11:27 GMT", choice="3"), ap_slate(size=(1920, 1080))):
         assert a.analyze(Sample(image=img, audio_dbfs=-30)).checks["logo_present"]
+    # 別種版型：標誌比較小、位置不同，也要抓到
+    other = solid(0)
+    draw_ap_logo(ImageDraw.Draw(other), int(0.09 * 320), int(0.03 * 180), int(0.045 * 320))
+    r = a.analyze(Sample(image=other.resize((1920, 1080)), audio_dbfs=-30))
+    assert r.checks["logo_present"], r.metrics
     for seed in range(5):
         r = a.analyze(Sample(image=scene(seed), audio_dbfs=-30))
         assert not r.checks["logo_present"], r.metrics
