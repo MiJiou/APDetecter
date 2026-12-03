@@ -35,8 +35,10 @@ checks:
   slate_dir: references/slates   # 放 AP 結束卡／彩條的截圖
   slate_max_distance: 0.12
   # AP 角落標誌（選用）：先用 `capture logo` 擷取再打開
+  # 注意：AP 的結束卡「PLEASE MONITOR WEBSITE…」左上角也有 AP 標誌，
+  # 所以標誌偵測抓不到結束卡（那要靠 slate），只能抓「換成非 AP 的內容」。
   logo_template: ""                  # 例如 references/ap_logo.png
-  logo_region: [0.80, 0.03, 0.17, 0.12]   # x, y, 寬, 高（畫面比例）
+  logo_region: [0.0, 0.0, 0.16, 0.2]   # x, y, 寬, 高（畫面比例），AP 標誌在左上角
   logo_min_score: 0.55
 
 # ---------------------------------------------------------------- 觸發規則

@@ -57,7 +57,7 @@ class ChecksConfig:
     slate_max_distance: float = 0.12
     # AP 角落標誌偵測（選用）：參考圖與所在區域（以畫面比例表示 x, y, w, h）
     logo_template: str = ""
-    logo_region: list[float] = field(default_factory=lambda: [0.80, 0.03, 0.17, 0.12])
+    logo_region: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.16, 0.2])  # AP 標誌在左上角
     logo_min_score: float = 0.55
 
 

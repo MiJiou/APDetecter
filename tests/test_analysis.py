@@ -3,7 +3,7 @@ import math
 from apdetecter.analysis import Analyzer, Sample, amplitude_to_dbfs, crop_region
 from apdetecter.config import ChecksConfig
 
-from .helpers import bars, scene, solid, with_logo
+from .helpers import ap_slate, bars, scene, solid, with_logo
 
 
 def make(tmp_path, **kw):
@@ -64,7 +64,7 @@ def test_slate_match(tmp_path):
 
 
 def test_logo(tmp_path):
-    region = [0.80, 0.03, 0.17, 0.12]
+    region = [0.0, 0.0, 0.16, 0.2]
     ref = with_logo(scene(5))
     crop_region(ref, region).save(tmp_path / "logo.png")
     a = make(tmp_path, logo_template=str(tmp_path / "logo.png"), logo_region=region)
@@ -87,3 +87,23 @@ def test_dbfs():
     assert amplitude_to_dbfs(0) == -math.inf
     assert abs(amplitude_to_dbfs(0.001) - (-60)) < 1e-9
     assert amplitude_to_dbfs(1) == 0
+
+
+def test_ap_slate_with_changing_clock(tmp_path):
+    """AP 結束卡右上角時鐘每分鐘會變、Live Choice 編號可能不同，仍要認得；正常畫面不能誤判。"""
+    (tmp_path / "slates").mkdir()
+    ap_slate().save(tmp_path / "slates" / "ap.png")
+    a = make(tmp_path)
+    for img in (ap_slate("11:27 GMT"), ap_slate(choice="2"), ap_slate(size=(1920, 1080))):
+        a._prev = None
+        r = a.analyze(Sample(image=img, audio_dbfs=-30))
+        assert r.checks["slate"], r.metrics
+        assert not r.checks["black"]  # 有白字，不算全黑，要靠結束卡比對
+    for seed in range(5):
+        assert not a.analyze(Sample(image=with_logo(scene(seed)), audio_dbfs=-30)).checks["slate"]
+
+
+def test_ap_slate_counts_as_frozen_despite_clock(tmp_path):
+    a = make(tmp_path)
+    a.analyze(Sample(image=ap_slate("03:53 GMT"), audio_dbfs=-30))
+    assert a.analyze(Sample(image=ap_slate("03:54 GMT"), audio_dbfs=-30)).checks["frozen"]
