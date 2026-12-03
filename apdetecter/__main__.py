@@ -1,0 +1,106 @@
+"""命令列入口。
+
+  python -m apdetecter run -c config.yaml          正式執行
+  python -m apdetecter run -c config.yaml --dry-run  演練（只記錄不切換）
+  python -m apdetecter monitor -c config.yaml      只顯示即時數值，用來校正門檻
+  python -m apdetecter capture -c config.yaml slate 結束卡1.png
+  python -m apdetecter capture -c config.yaml logo  ap_logo.png
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from datetime import datetime
+from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
+
+from .adapters import make_adapter
+from .analysis import Analyzer, crop_region
+from .config import load_config
+from .runner import Notifier, Runner
+
+
+def setup_logging(log_dir: str | None, verbose: bool) -> None:
+    root = logging.getLogger()
+    root.setLevel(logging.INFO if verbose else logging.WARNING)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    root.addHandler(sh)
+    if log_dir:
+        Path(log_dir).mkdir(parents=True, exist_ok=True)
+        fh = TimedRotatingFileHandler(Path(log_dir) / "apdetecter.log", when="midnight", backupCount=30, encoding="utf-8")
+        fh.setFormatter(fmt)
+        fh.setLevel(logging.INFO)
+        root.setLevel(logging.INFO)
+        root.addHandler(fh)
+        sh.setLevel(logging.INFO if verbose else logging.WARNING)
+
+
+def cmd_capture(args: argparse.Namespace) -> int:
+    cfg = load_config(args.config)
+    adapter = make_adapter(cfg)
+    try:
+        sample = adapter.sample()
+    finally:
+        adapter.close()
+    if sample.image is None:
+        print(f"取不到畫面：{sample.error}")
+        return 1
+    if args.kind == "slate":
+        out = Path(args.output) if args.output else Path(cfg.checks.slate_dir) / f"slate-{datetime.now():%Y%m%d-%H%M%S}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        sample.image.save(out)
+        print(f"已存結束卡參考圖：{out}")
+    else:
+        out = Path(args.output or "references/ap_logo.png")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        crop_region(sample.image, cfg.checks.logo_region).save(out)
+        print(f"已存 AP 標誌參考圖：{out}（區域 {cfg.checks.logo_region}）")
+        print(f"請在設定檔填 checks.logo_template: {out.as_posix()}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="apdetecter", description="AP 訊號異常自動切換場景")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pr = sub.add_parser("run", help="開始監看並自動切換")
+    pr.add_argument("-c", "--config", default="config.yaml")
+    pr.add_argument("--dry-run", action="store_true", help="演練模式：只記錄與通知，不實際切換")
+    pr.add_argument("-v", "--verbose", action="store_true", help="每次檢查都顯示數值")
+    pr.add_argument("--log-dir", default="logs")
+
+    pm = sub.add_parser("monitor", help="只顯示即時數值（校正門檻用），不切換")
+    pm.add_argument("-c", "--config", default="config.yaml")
+
+    pc = sub.add_parser("capture", help="從目前 AP 畫面擷取參考圖")
+    pc.add_argument("-c", "--config", default="config.yaml")
+    pc.add_argument("kind", choices=["slate", "logo"], help="slate＝結束卡／彩條整張畫面；logo＝AP 角落標誌")
+    pc.add_argument("output", nargs="?", help="輸出檔名（可省略）")
+
+    args = p.parse_args(argv)
+
+    if args.cmd == "capture":
+        return cmd_capture(args)
+
+    cfg = load_config(args.config)
+    if args.cmd == "monitor":
+        setup_logging(None, verbose=True)
+        runner = Runner(cfg, make_adapter(cfg), Analyzer(cfg.checks), monitor_only=True)
+    else:
+        if args.dry_run:
+            cfg.behavior.dry_run = True
+        setup_logging(args.log_dir, verbose=args.verbose)
+        runner = Runner(cfg, make_adapter(cfg), Analyzer(cfg.checks), Notifier(cfg.notify.webhook_url, cfg.notify.prefix))
+    try:
+        runner.run_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

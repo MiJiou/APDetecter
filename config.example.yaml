@@ -1,0 +1,68 @@
+# APDetecter 設定檔範例
+# 複製成 config.yaml（OBS 用）或 config-vmix.yaml（vMix 用）後修改。
+# 沒寫到的欄位都會用預設值。
+
+# 要控制哪一套：obs 或 vmix（vMix、OBS 都要用就開兩個程式、各用一份設定檔）
+target: obs
+
+# ---------------------------------------------------------------- OBS
+obs:
+  host: 127.0.0.1
+  port: 4455              # OBS「工具 → WebSocket 伺服器設定」
+  password: ""            # 同上，有設密碼就填
+  ap_source: "AP"         # DeckLink 來源的名稱（來源本身，不是場景）
+  ap_scene: "AP"          # 正常播 AP 的場景
+  fallback_scene: "備援"  # 異常時切過去的場景
+
+# ---------------------------------------------------------------- vMix
+vmix:
+  api_url: "http://127.0.0.1:8088/api"   # Settings → Web Controller
+  ap_input: "AP"                # DeckLink 輸入的標題（與 /api XML 的 title 完全一致）
+  ap_program_input: ""          # Program 正常播出的輸入，留空＝同 ap_input
+  fallback_input: "備援"        # 異常時切過去的輸入（圖片、影片循環、Colour…）
+  transition: Fade              # Fade、CutDirect、Merge…
+  transition_duration_ms: 500
+  snapshot_path: 'C:\APDetecter\ap_snapshot.jpg'   # vMix 截圖暫存檔（資料夾要先建立）
+  snapshot_wait_ms: 300
+
+# ---------------------------------------------------------------- 偵測門檻
+# 先用 `python -m apdetecter monitor` 看實際數值再調整
+checks:
+  black_luma: 16          # 平均亮度 ≤ 此值（0–255）視為全黑
+  black_max_stddev: 8     # 而且畫面幾乎沒有明暗變化
+  freeze_diff: 0.2        # 連續兩張畫面差異 ≤ 此值視為凍結（靜態遠景請實測）
+  silence_dbfs: -60       # 音量 ≤ 此值視為靜音
+  slate_dir: references/slates   # 放 AP 結束卡／彩條的截圖
+  slate_max_distance: 0.12
+  # AP 角落標誌（選用）：先用 `capture logo` 擷取再打開
+  logo_template: ""                  # 例如 references/ap_logo.png
+  logo_region: [0.80, 0.03, 0.17, 0.12]   # x, y, 寬, 高（畫面比例）
+  logo_min_score: 0.55
+
+# ---------------------------------------------------------------- 觸發規則
+# all_of 內的檢查「同時成立」並持續 seconds 秒，就切到備援。
+# 可用的檢查：black、frozen、silent、slate、logo_missing、source_error
+rules:
+  - { name: "訊號全黑",         all_of: [black],          seconds: 3 }
+  - { name: "畫面凍結且靜音",   all_of: [frozen, silent], seconds: 8 }
+  - { name: "出現結束卡／彩條", all_of: [slate],          seconds: 2 }
+  - { name: "AP 標誌消失",      all_of: [logo_missing],   seconds: 5 }
+  - { name: "畫面長時間凍結",   all_of: [frozen],         seconds: 30 }
+  - { name: "讀不到 AP 輸入",   all_of: [source_error],   seconds: 5 }
+  # 單純靜音預設不切（聽證會休會常會沒聲音）；需要的話再加：
+  # - { name: "長時間靜音", all_of: [silent], seconds: 120 }
+
+# ---------------------------------------------------------------- 行為
+behavior:
+  poll_interval_s: 1.0
+  recover_seconds: 10         # AP 恢復後要穩定多久才切回
+  auto_return: true           # false＝恢復後只通知，由人切回
+  only_when_on_ap: true       # 只有 Program 正在播 AP 才自動切走
+  only_return_from_fallback: true   # 導播已手動切走就不再接管
+  dry_run: false              # true＝演練，只記錄不切換
+  evidence_dir: logs/evidence # 每次切換存一張 AP 截圖
+
+# ---------------------------------------------------------------- 通知
+notify:
+  webhook_url: ""             # Slack／Google Chat／Discord webhook，留空＝不通知
+  prefix: "[導播機A]"

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+config.yaml
+config-*.yaml
+!config.example.yaml
+references/slates/*
+!references/slates/.gitkeep
+references/ap_logo.png

@@ -1,0 +1,135 @@
+# APDetecter
+
+偵測 AP 訊號（DeckLink SDI 輸入）**消失**或**跳到異常畫面**，自動把 vMix／OBS 的 Program 切到備援場景；AP 恢復穩定後再自動切回。
+
+```
+DeckLink Duo 2 (SDI) ──> vMix / OBS（AP 輸入）
+                              │  截圖＋音量（API）
+                              ▼
+                         APDetecter：全黑／凍結／靜音／結束卡／AP 標誌消失
+                              │  切換 Program（API）
+                              ▼
+                         備援場景 ⇄ AP 場景　＋　webhook 通知、log、存證截圖
+```
+
+> DeckLink 的同一個輸入端口同時只能被一個程式開啟，所以 APDetecter 不直接讀 SDI，
+> 而是向 vMix／OBS 要 **AP 輸入本身**的畫面（不是疊了 LOGO 的成品）。
+
+## 能偵測什麼
+
+| 檢查 | 意思 | 預設規則 |
+|---|---|---|
+| `black` | 全黑（亮度低且幾乎沒有明暗變化） | 3 秒就切 |
+| `frozen` + `silent` | 畫面凍結在最後一格而且沒聲音（SDI 斷線常見） | 8 秒 |
+| `slate` | 畫面跟 `references/slates/` 裡的結束卡／彩條相似 | 2 秒 |
+| `logo_missing` | AP 角落標誌不見了（換成別的內容） | 5 秒（要先擷取標誌才會啟用） |
+| `frozen` | 畫面長時間不動 | 30 秒 |
+| `source_error` | 讀不到 AP 輸入（vMix／OBS 沒回應、輸入名稱錯） | 5 秒 |
+
+**單純靜音預設不會切**，因為聽證會休會常常沒聲音。規則可以在設定檔自由組合（`all_of` 內的檢查要同時成立）。
+
+安全設計：
+
+- **切出去快，切回來慢**：恢復後要穩定 `recover_seconds`（預設 10 秒）才切回，避免畫面來回跳。
+- **不搶導播的手**：Program 不是 AP 時不會自動切走；導播手動切走備援後，程式就交還控制權。
+- 每次切換都會寫 log、存一張 AP 截圖，有設 webhook 也會發通知。
+
+## 安裝（Windows 導播機）
+
+1. 安裝 Python 3.10 以上（安裝時勾選「Add Python to PATH」）。
+2. 在本資料夾執行：
+
+   ```bat
+   pip install -r requirements.txt
+   ```
+
+3. 複製 `config.example.yaml`：OBS 用的存成 `config.yaml`，vMix 用的存成 `config-vmix.yaml`（裡面的 `target` 改成 `vmix`）。
+
+### OBS 端設定
+
+- 「工具 → WebSocket 伺服器設定」：勾選**啟用 WebSocket 伺服器**，記下連接埠與密碼，填進設定檔。
+- 建一個**備援場景**（例如三立待機畫面），名稱填進 `fallback_scene`。
+- DeckLink 來源的屬性裡，**不要勾選「不顯示時停用」**（Deactivate when not showing）。
+  不然切到備援後 AP 來源會停止擷取，程式就看不到 AP 何時恢復。
+
+### vMix 端設定
+
+- 「Settings → Web Controller」：確認已啟用（預設 8088）。有設密碼的話，請勾選允許本機軟體免登入。
+- 新增一個**備援輸入**（圖片、影片循環或 Colour），標題填進 `fallback_input`。
+- 建立 `snapshot_path` 所在的資料夾，例如 `C:\APDetecter\`。APDetecter 要跟 vMix 在**同一台電腦**執行，才讀得到截圖檔。
+- LOGO 如果是用 Overlay 疊上去的，切到備援輸入時 LOGO 會保留。
+
+## 使用步驟
+
+### 1. 校正門檻（重要）
+
+```bat
+python -m apdetecter monitor -c config.yaml
+```
+
+畫面會每秒印出數值，例如：
+
+```
+NORMAL [ok] luma=92.4 luma_std=41.0 diff=3.512 audio_dbfs=-28.3
+NORMAL [frozen] luma=88.1 luma_std=39.6 diff=0.104 audio_dbfs=-47.0
+```
+
+請特別觀察：
+
+- **靜態遠景、主持人不動時**的 `diff`：`freeze_diff` 要設得比這個值小，不然會被誤判成凍結。
+- **會場安靜、休會時**的 `audio_dbfs`：`silence_dbfs` 要設得比這個值低。
+- **拔掉 SDI 線**時的數值：確認會出現 `black` 或 `frozen,silent`。
+
+### 2. 擷取參考圖（選用，但很建議）
+
+讓 AP 的結束卡或彩條出現在 AP 輸入上，執行：
+
+```bat
+python -m apdetecter capture -c config.yaml slate
+```
+
+會存到 `references/slates/`。可以存好幾張（不同的結束卡、彩條、待機畫面）。
+
+如果 AP 畫面角落固定有標誌：先把 `checks.logo_region` 調成標誌所在的區域，在正常畫面時執行：
+
+```bat
+python -m apdetecter capture -c config.yaml logo
+```
+
+再把 `checks.logo_template` 設成 `references/ap_logo.png`。
+
+### 3. 演練
+
+```bat
+python -m apdetecter run -c config.yaml --dry-run -v
+```
+
+演練模式只寫 log、發通知，**不會真的切換**。實際拔線、播結束卡，確認判斷正確。
+
+### 4. 正式執行
+
+雙擊 `run-obs.bat` 或 `run-vmix.bat`，或執行：
+
+```bat
+python -m apdetecter run -c config.yaml
+```
+
+- log 存在 `logs/apdetecter.log`，每天換一個檔、保留 30 天。
+- 每次切換的截圖存在 `logs/evidence/`。
+- 想開機自動執行，可以用 Windows「工作排程器」在登入時執行 bat 檔。
+
+## 開發
+
+```bash
+pip install -e ".[dev]"
+python -m pytest
+```
+
+測試包含純分析、狀態機，以及用假的 vMix HTTP 伺服器、假的 OBS WebSocket 伺服器做的端到端切換流程。
+
+## 已知限制
+
+- **「跳到不同畫面」需要參考素材**：程式要先知道 AP 的結束卡長什麼樣（`slate`），或 AP 標誌在哪裡（`logo_missing`），才能判斷內容換掉了。沒有素材時只能抓到全黑、凍結、靜音。
+- vMix 的音量計（`meterF1/F2`）可能受 AP 輸入的音量推桿或靜音影響。請不要把 AP 輸入靜音，正式使用前請實測。
+- OBS 的音量來自 obs-websocket 的 `InputVolumeMeters` 事件。AP 來源沒有送出音訊時，會被視為靜音。
+- vMix 的 `SnapshotInput` 截圖需要寫入磁碟，每秒一次對 SSD 沒有問題。
