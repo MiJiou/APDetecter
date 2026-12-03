@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
 import sys
 from datetime import datetime
@@ -20,6 +21,7 @@ from .adapters import make_adapter
 from .analysis import Analyzer, crop_region, trim_logo
 from .config import load_config
 from .runner import Notifier, Runner
+from .supervisor import Supervisor, resolve_once
 
 
 log = logging.getLogger("apdetecter")
@@ -71,7 +73,9 @@ def acquire_lock(path: Path):
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
-    cfg = load_config(args.config)
+    cfg = resolve_once(load_config(args.config))
+    if cfg is None:
+        return 1
     adapter = make_adapter(cfg)
     try:
         feed = None
@@ -109,7 +113,9 @@ def cmd_capture(args: argparse.Namespace) -> int:
 
 
 def cmd_outputs(args: argparse.Namespace) -> int:
-    cfg = load_config(args.config)
+    cfg = resolve_once(load_config(args.config))
+    if cfg is None:
+        return 1
     if cfg.target != "obs":
         adapter = make_adapter(cfg)
         try:
@@ -154,7 +160,9 @@ def _print_active_streams(adapter) -> list[str]:
 def cmd_stop_streams(args: argparse.Namespace) -> int:
     import time
 
-    cfg = load_config(args.config)
+    cfg = resolve_once(load_config(args.config))
+    if cfg is None:
+        return 1
     adapter = make_adapter(cfg)
     try:
         print("中斷前：")
@@ -184,6 +192,71 @@ def cmd_stop_streams(args: argparse.Namespace) -> int:
         adapter.close()
 
 
+def _ocr_selftest(cfg) -> bool:
+    """畫一張有 AP 結束卡字樣的圖，確認 Tesseract 讀得到。"""
+    import re
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from .ocr import OCRUnavailable, TextDetector, find_tesseract
+
+    path = find_tesseract(cfg.checks.tesseract_cmd)
+    print(f"  Tesseract：{path or '（從 PATH 找）'}")
+    try:
+        td = TextDetector(cfg.checks.ocr_pattern, [0, 0, 1, 1], 0, cfg.checks.ocr_width, cfg.checks.ocr_text_threshold,
+                          cfg.checks.tesseract_cmd)
+    except OCRUnavailable as exc:
+        print(f"  ❌ {exc}")
+        return False
+    img = Image.new("RGB", (1280, 720))
+    try:
+        font = ImageFont.load_default(size=72)
+    except TypeError:  # 舊版 Pillow
+        font = ImageFont.load_default()
+    ImageDraw.Draw(img).text((80, 300), "COMING UP: LIVE CHOICE 2", fill=(255, 255, 255), font=font)
+    found, match = td.detect(img)
+    text = re.sub(r"\s+", " ", td.last_text).strip()
+    if found:
+        print(f"  ✅ 讀字正常（讀到「{text}」）")
+    else:
+        print(f"  ❌ 讀字測試失敗（讀到「{text}」）")
+    return found
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """檢查環境：設定檔、參考圖、Tesseract、vMix／OBS 有沒有開。不會切換任何東西。"""
+    from .supervisor import NAMES, PROBES
+
+    ok = True
+    print(f"設定檔：{args.config}")
+    try:
+        cfg = load_config(args.config)
+        print(f"  ✅ 讀取正常（target: {cfg.target}）")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ❌ {exc}")
+        return 1
+    print("參考圖：")
+    try:
+        a = Analyzer(dataclasses.replace(cfg.checks, ocr_enabled=False))
+        print(f"  ✅ 結束卡參考圖 {len(a.slates)} 張；AP 標誌：{cfg.checks.logo_template or '（未設定）'}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ❌ {exc}")
+        ok = False
+    print("讀字（OCR）：")
+    if cfg.checks.ocr_enabled:
+        ok = _ocr_selftest(cfg) and ok
+    else:
+        print("  （沒有開啟 ocr_enabled）")
+    print("導播軟體：")
+    targets = cfg.auto_order if cfg.target == "auto" else [cfg.target]
+    for t in targets:
+        running = PROBES[t](cfg)
+        where = cfg.vmix.api_url if t == "vmix" else f"{cfg.obs.host}:{cfg.obs.port}"
+        print(f"  {'● 開著' if running else '○ 沒開'}　{NAMES[t]}（{where}）")
+    print("\n✅ 檢查通過" if ok else "\n❌ 有項目沒通過，請看上面的說明")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="apdetecter", description="AP 訊號異常自動切換場景")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -210,7 +283,13 @@ def main(argv: list[str] | None = None) -> int:
     ps.add_argument("-c", "--config", default="config.yaml")
     ps.add_argument("--yes", action="store_true", help="不詢問直接中斷")
 
+    pk = sub.add_parser("check", help="檢查環境（設定檔、參考圖、Tesseract、vMix／OBS 是否開著），不會切換")
+    pk.add_argument("-c", "--config", default="config.yaml")
+
     args = p.parse_args(argv)
+
+    if args.cmd == "check":
+        return cmd_check(args)
 
     if args.cmd == "stop-streams":
         return cmd_stop_streams(args)
@@ -235,14 +314,20 @@ def main(argv: list[str] | None = None) -> int:
         log.error("啟動失敗：%s", exc)
         return 1
 
-    if args.cmd == "monitor":
-        runner = Runner(cfg, make_adapter(cfg), lambda: Analyzer(cfg.checks), monitor_only=True)
-    else:
-        if args.dry_run:
-            cfg.behavior.dry_run = True
-        runner = Runner(cfg, make_adapter(cfg), lambda: Analyzer(cfg.checks), Notifier(cfg.notify.webhook_url, cfg.notify.prefix))
+    monitor_only = args.cmd == "monitor"
+    if not monitor_only and args.dry_run:
+        cfg.behavior.dry_run = True
+    notifier = None if monitor_only else Notifier(cfg.notify.webhook_url, cfg.notify.prefix)
+
+    def make_runner(c):
+        return Runner(c, make_adapter(c), lambda: Analyzer(c.checks), notifier, monitor_only=monitor_only)
+
     try:
-        runner.run_forever()
+        if cfg.target == "auto":
+            log.info("自動模式：會自動找出開著的是 vMix 還是 OBS（優先順序 %s）", "、".join(cfg.auto_order))
+            Supervisor(cfg, make_runner, notifier=notifier).run_forever()
+        else:
+            make_runner(cfg).run_forever()
     except KeyboardInterrupt:
         log.info("已停止")
     finally:

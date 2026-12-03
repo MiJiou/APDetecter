@@ -9,3 +9,6 @@ config-*.yaml
 references/slates/*
 !references/slates/.gitkeep
 references/ap_logo.png
+dist/
+build/
+!packaging/config.yaml

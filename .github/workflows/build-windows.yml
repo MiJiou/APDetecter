@@ -1,0 +1,71 @@
+name: Windows 打包
+
+on:
+  push:
+    branches: ["main", "master", "claude/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安裝 Tesseract
+        run: choco install tesseract -y --no-progress
+
+      - name: 測試（Windows）
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt pytest websockets
+          $env:PATH = "C:\Program Files\Tesseract-OCR;$env:PATH"
+          python -m pytest -q
+
+      - name: 打包
+        shell: pwsh
+        run: ./packaging/build.ps1
+
+      - name: 打包版自我檢查（不靠系統安裝的 Tesseract）
+        shell: pwsh
+        working-directory: dist/APDetecter
+        run: |
+          # 把系統的 Tesseract 藏起來，確認用的是包裡附的那一份
+          Rename-Item "C:\Program Files\Tesseract-OCR" "Tesseract-OCR-hidden"
+          # 測試用設定：沒有 AP 標誌參考圖、連接埠都不會有人開
+          (Get-Content config.yaml -Raw -Encoding UTF8) `
+            -replace 'logo_template: references/ap_logo.png', 'logo_template: ""' `
+            -replace '8088/api', '18088/api' -replace 'port: 4455', 'port: 14455' |
+            Set-Content ci.yaml -Encoding UTF8
+          ./apdetecter.exe check -c ci.yaml
+          if ($LASTEXITCODE) { throw "check 失敗" }
+
+          # 背景啟動 → 確認找得到程式 → 停止
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/start.ps1 -Config ci.yaml -Quiet
+          Start-Sleep -Seconds 8
+          $p = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '(-m apdetecter|apdetecter\.exe"?)\s+run' }
+          Get-Content logs/apdetecter.log -Encoding UTF8
+          if (-not $p) { throw "背景啟動後找不到程式" }
+          if (-not (Select-String -Path logs/apdetecter.log -Pattern 'vMix、OBS 都還沒開' -Encoding UTF8)) { throw "沒有進入等待 vMix／OBS 的狀態" }
+          $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+          Remove-Item ci.yaml, logs -Recurse -Force
+          Rename-Item "C:\Program Files\Tesseract-OCR-hidden" "Tesseract-OCR"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APDetecter-windows
+          path: dist/APDetecter/
+          retention-days: 90
+
+      - name: 發佈 Release（推 v 開頭的 tag 時）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/APDetecter-windows.zip

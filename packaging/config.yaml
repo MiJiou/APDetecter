@@ -1,0 +1,59 @@
+# APDetecter 設定檔（打包版，vMix／OBS 共用一份）
+# target: auto＝程式自己找出現在開的是 vMix 還是 OBS；軟體關掉、換另一套開，也會自動跟著換。
+# 改完存檔後，要先執行 stop.bat 再 start.bat 才會生效。
+
+target: auto
+auto_order: [vmix, obs]      # 萬一兩套同時開著，優先控制哪一套
+
+# ---------------------------------------------------------------- vMix
+vmix:
+  api_url: "http://127.0.0.1:8088/api"   # vMix「Settings → Web Controller」
+  # 每一路 AP 的輸入標題（和 vMix 輸入名稱完全一致）
+  feeds:
+    - { input: "DeckLink Duo (1) 1" }
+    - { input: "DeckLink Duo (3) 3" }
+  fallback_input: "20200514_LIVE直播空版_1920x1080.png"   # 異常時切過去的輸入
+  transition: Fade              # Fade（淡入淡出）或 CutDirect（直接切）
+  transition_duration_ms: 300
+  snapshot_path: 'C:\APDetecter\snap\ap.jpg'   # vMix 截圖暫存檔（程式會自動建資料夾）
+
+# ---------------------------------------------------------------- OBS
+obs:
+  host: 127.0.0.1
+  port: 4455              # OBS「工具 → WebSocket 伺服器設定」
+  password: ""            # 有設密碼就填
+  # scene＝播這一路的場景，source＝這一路的 DeckLink 來源
+  feeds:
+    - { scene: "場景",   source: "Blackmagic 裝置 2" }
+    - { scene: "場景 2", source: "Blackmagic 裝置" }
+  fallback_scene: "備援"
+
+# ---------------------------------------------------------------- 偵測
+checks:
+  # AP 標誌參考圖：把舊資料夾的 references\ap_logo.png 複製到這個資料夾的 references 裡
+  # （或在結束卡出現時執行 capture-logo.bat 重新擷取）
+  logo_template: references/ap_logo.png
+  # 讀字：打包版已附 Tesseract，不用另外安裝，tesseract_cmd 留空即可
+  ocr_enabled: true
+  tesseract_cmd: ""
+
+# AP 的地圖、靜態畫面常常不動又沒聲音，所以不用「凍結」相關規則
+rules:
+  - { name: "訊號全黑",               all_of: [black],        seconds: 3 }
+  - { name: "出現結束卡／彩條",       all_of: [slate],        seconds: 2 }
+  - { name: "出現 AP 標誌（結束卡）", all_of: [logo_present], seconds: 2 }
+  - { name: "出現 AP 結束卡文字",     all_of: [text],         seconds: 2 }
+  - { name: "讀不到 AP 輸入",         all_of: [source_error], seconds: 5 }
+
+# ---------------------------------------------------------------- 行為
+behavior:
+  recover_seconds: 10         # AP 恢復後穩定幾秒才切回
+  software_lost_s: 15         # vMix／OBS 連續幾秒連不上，就當作已關閉，重新尋找
+  # 切到備援後自動中斷所有串流
+  # ⚠️ 串流停掉就接不回來，確認判斷正確後再改成 true
+  stop_streams: false
+  stop_streams_after_s: 30
+
+notify:
+  webhook_url: ""
+  prefix: "[導播機]"

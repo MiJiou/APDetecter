@@ -254,6 +254,11 @@ class Analyzer:
         if cfg.logo_template:
             p = Path(cfg.logo_template)
             p = p if p.is_absolute() else base / p
+            if not p.is_file():
+                raise FileNotFoundError(
+                    f"找不到 AP 標誌參考圖 {p}（設定檔 checks.logo_template）：請在結束卡出現時用 capture logo 擷取，"
+                    "或把舊資料夾的 references\\ap_logo.png 複製過來"
+                )
             with Image.open(p) as img:
                 full = img.convert("RGB")
             self.logo = trim_logo(full) or full

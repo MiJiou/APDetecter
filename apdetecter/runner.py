@@ -76,6 +76,7 @@ class Runner:
         self._streams_stopped = False
         self.heartbeat_s = 600.0  # 每 10 分鐘在 log 寫一行「運作中」，方便確認程式還活著
         self._next_heartbeat = 0.0
+        self.last_program_ok = clock()  # 最後一次讀到 Program 的時間（判斷軟體是否關掉）
 
     def _save_evidence(self, kind: str) -> None:
         d = self.cfg.behavior.evidence_dir
@@ -117,8 +118,14 @@ class Runner:
             feed = self.feeds[0]
         return feed
 
-    def _monitor_tick(self) -> None:
+    def _read_program(self) -> str | None:
         program = self.adapter.program()
+        if program is not None:
+            self.last_program_ok = self.clock()
+        return program
+
+    def _monitor_tick(self) -> None:
+        program = self._read_program()
         for feed in self.feeds:
             on_air = feed.name == program
             sample = self.adapter.sample(feed.source, on_air=on_air)
@@ -131,7 +138,7 @@ class Runner:
             self._monitor_tick()
             return []
 
-        program = self.adapter.program()
+        program = self._read_program()
         if self._pending_target is not None:
             if program == self._pending_target or self.clock() >= self._grace_until:
                 if program != self._pending_target:
@@ -213,13 +220,14 @@ class Runner:
         log.warning(msg)
         self.notifier.send(msg)
 
-    def run_forever(self) -> None:
+    def run_forever(self, should_stop: Callable[[], bool] | None = None) -> None:
+        """一直執行；給了 should_stop 的話，每一輪檢查完它回傳 True 就結束。"""
         interval = self.cfg.behavior.poll_interval_s
         mode = "監看模式（只顯示數值）" if self.monitor_only else ("演練模式" if self.cfg.behavior.dry_run else "正式模式")
         feeds = "、".join(f"{f.name}（{f.source}）" for f in self.feeds)
-        log.info("APDetecter 啟動：%s，目標 %s，AP=%s，備援=%s", mode, self.cfg.target, feeds, self.adapter.fallback_name)
+        log.info("APDetecter 啟動：%s，控制 %s，AP=%s，備援=%s", mode, {"obs": "OBS", "vmix": "vMix"}.get(self.cfg.target, self.cfg.target), feeds, self.adapter.fallback_name)
         if not self.monitor_only:
-            self.notifier.send(f"APDetecter 已啟動（{mode}）")
+            self.notifier.send(f"APDetecter 已啟動（{mode}，控制 {'OBS' if self.cfg.target == 'obs' else 'vMix'}）")
         try:
             while True:
                 start = self.clock()
@@ -227,6 +235,8 @@ class Runner:
                     self.tick()
                 except Exception:  # noqa: BLE001
                     log.exception("檢查時發生錯誤，下一輪繼續")
+                if should_stop is not None and should_stop():
+                    return
                 self.sleep(max(0.0, interval - (self.clock() - start)))
         finally:
             self.adapter.close()

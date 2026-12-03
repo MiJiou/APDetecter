@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import time
+from pathlib import Path
 from typing import Callable
 
 from PIL import Image, ImageOps
@@ -25,6 +27,24 @@ def preprocess(img: Image.Image, width: int, threshold: int) -> Image.Image:
         g = g.resize((width, max(1, int(g.height * width / g.width))), Image.BICUBIC)
     g = g.point(lambda v: 255 if v > threshold else 0)
     return ImageOps.invert(g)
+
+
+def app_dir() -> Path:
+    """打包版：apdetecter.exe 所在資料夾；原始碼版：目前資料夾。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path.cwd()
+
+
+def find_tesseract(cmd: str = "") -> str:
+    """找 tesseract 執行檔：設定檔指定的 → 打包附的 tesseract 資料夾 → 預設安裝位置。都找不到回傳空字串（改用 PATH）。"""
+    candidates = [Path(cmd)] if cmd else []
+    exe = "tesseract.exe" if sys.platform == "win32" else "tesseract"
+    candidates += [app_dir() / "tesseract" / exe, Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")]
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    return cmd
 
 
 class TextDetector:
@@ -56,8 +76,9 @@ class TextDetector:
             import pytesseract
         except ImportError as exc:
             raise OCRUnavailable("沒有安裝 pytesseract：請執行 pip install pytesseract") from exc
-        if cmd:
-            pytesseract.pytesseract.tesseract_cmd = cmd
+        found = find_tesseract(cmd)
+        if found:
+            pytesseract.pytesseract.tesseract_cmd = found
         try:
             pytesseract.get_tesseract_version()
         except Exception as exc:  # noqa: BLE001

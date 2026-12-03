@@ -52,7 +52,22 @@ obs:
 - **不搶導播的手**：Program 不是 AP 時不會自動切走；導播手動切走備援後，程式就交還控制權。
 - 每次切換都會寫 log、存一張 AP 截圖，有設 webhook 也會發通知。
 
-## 安裝（Windows 導播機）
+## 打包版（建議）：一包同時支援 vMix／OBS
+
+不用裝 Python、Tesseract，下載解壓縮就能用。設定檔用 `target: auto`：
+程式自己判斷現在開的是 vMix 還是 OBS（vMix Web API 有回應 → vMix；OBS WebSocket 連接埠有開 → OBS），
+軟體關掉（連續 `behavior.software_lost_s` 秒連不上，預設 15 秒）就重新尋找，換開另一套也會自動跟著換。
+
+- 下載：GitHub 的 **Actions → Windows 打包** → 最新一次執行 → Artifacts 的 `APDetecter-windows`
+  （推 `v` 開頭的 tag 時，也會發佈到 Releases）
+- 用法見包內的 `README.txt`：`start.bat`（背景）、`stop.bat`、`status.bat`、`check.bat`（環境檢查）、
+  `autostart-on.bat`（登入 Windows 自動啟動）等
+- 打包內容：`apdetecter.exe`（PyInstaller）、`tesseract\`（只含英文語言檔）、`config.yaml`、批次檔
+- 自己打包：Windows 上裝好 Python 與 Tesseract 後執行 `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`
+
+原始碼版也能用 `target: auto`，並新增 `python -m apdetecter check -c config.yaml` 檢查環境。
+
+## 安裝（Windows 導播機，原始碼版）
 
 1. 安裝 Python 3.10 以上（安裝時勾選「Add Python to PATH」）。
 2. 在本資料夾執行：

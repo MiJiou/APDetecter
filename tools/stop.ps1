@@ -1,6 +1,6 @@
 ﻿# 停止所有在執行的 APDetecter（包含有視窗的、背景的、演練模式的）。由 stop.bat 呼叫。
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*-m apdetecter run*' }
+$procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '(-m apdetecter|apdetecter\.exe"?)\s+run' }
 if (-not $procs) {
     Write-Host "目前沒有在執行的 APDetecter。"
 } else {

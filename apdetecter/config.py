@@ -123,6 +123,8 @@ class BehaviorConfig:
     # 切到備援後，AP 持續沒恢復多少秒才中斷串流（0＝切換後立刻中斷）。
     # 這段時間內 AP 恢復就會切回、不中斷，避免短暫斷訊就把直播停掉。
     stop_streams_after_s: float = 30.0
+    # target: auto 時，連續幾秒讀不到 Program 就當作軟體關掉了，重新尋找 vMix／OBS
+    software_lost_s: float = 15.0
 
 
 @dataclass
@@ -135,8 +137,10 @@ class NotifyConfig:
 
 @dataclass
 class Config:
-    # "obs" 或 "vmix"
+    # "obs"、"vmix"，或 "auto"＝自動找出目前開著的是哪一套
     target: str = "obs"
+    # auto 時兩套都開著的話，優先用哪一套
+    auto_order: list[str] = field(default_factory=lambda: ["vmix", "obs"])
     obs: OBSConfig = field(default_factory=OBSConfig)
     vmix: VMixConfig = field(default_factory=VMixConfig)
     checks: ChecksConfig = field(default_factory=ChecksConfig)
@@ -181,8 +185,12 @@ def load_config(path: str | Path | None) -> Config:
 
 
 def validate(cfg: Config) -> None:
-    if cfg.target not in ("obs", "vmix"):
-        raise ValueError("target 只能是 obs 或 vmix")
+    if cfg.target not in ("obs", "vmix", "auto"):
+        raise ValueError("target 只能是 obs、vmix 或 auto")
+    if not cfg.auto_order or set(cfg.auto_order) - {"obs", "vmix"}:
+        raise ValueError("auto_order 只能列 vmix、obs，例如 [vmix, obs]")
+    if cfg.behavior.software_lost_s <= 0:
+        raise ValueError("behavior.software_lost_s 必須大於 0")
     for rule in cfg.rules:
         bad = set(rule.all_of) - KNOWN_CHECKS
         if bad:
