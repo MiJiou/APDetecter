@@ -70,6 +70,8 @@ class VMixAdapter(Adapter):
         else:
             self.feeds = [Feed(cfg.ap_program_input or cfg.ap_input, cfg.ap_input)]
         self.fallback_name = cfg.fallback_input
+        cut = cfg.transition.lower() in ("cut", "cutdirect")
+        self.transition_s = 0.0 if cut else cfg.transition_duration_ms / 1000
         self.http = session or requests.Session()
         self._program: str | None = None
 

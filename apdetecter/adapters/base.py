@@ -19,6 +19,7 @@ class Adapter(ABC):
 
     feeds: list[Feed]
     fallback_name: str
+    transition_s: float = 0.0  # 切換時的轉場時間（秒）
 
     @abstractmethod
     def sample(self, source: str, on_air: bool = True) -> Sample:

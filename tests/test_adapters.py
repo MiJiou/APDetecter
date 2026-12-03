@@ -47,6 +47,8 @@ class FakeVMix:
         self.active = 1
         self.meter = 0.1
         self.streaming = True
+        self.lag_reads = 0  # 模擬轉場：切換後前幾次讀取 XML 仍回報舊的 active
+        self._pending = None
         self.frame = scene(1)
         self.calls = []
         fake = self
@@ -63,7 +65,15 @@ class FakeVMix:
                 if fn == "SnapshotInput":
                     fake.frame.save(q["Value"], "JPEG")
                 elif fn in ("Fade", "CutDirect"):
-                    fake.active = 1 if q["Input"] == "AP" else 2
+                    new = 1 if q["Input"] == "AP" else 2
+                    if fake.lag_reads:
+                        fake._pending = [new, fake.lag_reads]
+                    else:
+                        fake.active = new
+                if not fn and fake._pending:
+                    fake._pending[1] -= 1
+                    if fake._pending[1] < 0:
+                        fake.active, fake._pending = fake._pending[0], None
                 elif fn == "StopStreaming":
                     fake.streaming = False
                 body = VMIX_XML.format(m1=fake.meter, m2=fake.meter, active=fake.active, s1=fake.streaming).encode()
@@ -475,5 +485,37 @@ def test_vmix_two_feeds_and_cli_stop(tmp_path, capsys):
         out = capsys.readouterr().out
         assert "串流 1" in out and "全部串流都已中斷" in out
         assert not fake.streaming
+    finally:
+        fake.close()
+
+
+def test_vmix_transition_lag_not_manual_override(tmp_path):
+    """vMix 轉場結束前會回報舊畫面：不能誤判成導播手動切走（實機測試發現的問題）。"""
+    fake = FakeVMix()
+    fake.lag_reads = 2
+    try:
+        cfg = Config(target="vmix", vmix=VMixConfig(api_url=fake.url, snapshot_path=str(tmp_path / "snap.jpg"), snapshot_wait_ms=20))
+        cfg.behavior.recover_seconds = 3
+        cfg.behavior.evidence_dir = ""
+        cfg.checks.slate_dir = str(tmp_path / "none")
+        clock = FakeClock()
+        runner = Runner(cfg, VMixAdapter(cfg.vmix), Analyzer(cfg.checks), clock=clock)
+
+        def tick():
+            evs = runner.tick()
+            clock.t += 1
+            return [e.kind for e in evs]
+
+        tick()
+        fake.frame, fake.meter = solid(0), 0
+        kinds = sum((tick() for _ in range(6)), [])
+        assert kinds == ["switch_fallback"], kinds
+        assert fake.active == 2
+        fake.meter = 0.1
+        kinds = []
+        for i in range(8):
+            fake.frame = scene(70 + i)
+            kinds += tick()
+        assert kinds == ["switch_ap"], kinds
     finally:
         fake.close()

@@ -115,6 +115,9 @@ class BehaviorConfig:
     dry_run: bool = False
     # 觸發時存證截圖的資料夾（留空＝不存）
     evidence_dir: str = "logs/evidence"
+    # 程式送出切換後，給轉場多久的緩衝（秒，另加 vMix 的轉場時間）。
+    # 這段時間內 Program 還沒變過去不算「導播手動切走」（vMix 轉場結束前會回報舊畫面）。
+    switch_grace_s: float = 3.0
     # 切到備援後自動中斷所有串流（OBS 主串流＋多路串流外掛等；不含錄影）
     stop_streams: bool = False
     # 切到備援後，AP 持續沒恢復多少秒才中斷串流（0＝切換後立刻中斷）。

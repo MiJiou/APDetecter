@@ -71,6 +71,8 @@ class Runner:
         self.last_sample: Sample | None = None
         self._idle_logged = False
         self._fallback_since: float | None = None  # 切到備援的時間（中斷串流倒數用）
+        self._pending_target: str | None = None  # 剛送出切換、還在轉場中的目標
+        self._grace_until = 0.0
         self._streams_stopped = False
         self.heartbeat_s = 600.0  # 每 10 分鐘在 log 寫一行「運作中」，方便確認程式還活著
         self._next_heartbeat = 0.0
@@ -95,6 +97,8 @@ class Runner:
             target = self.adapter.fallback_name if event.action == Action.TO_FALLBACK else self.current.name
             try:
                 self.adapter.switch_to(target)
+                self._pending_target = target
+                self._grace_until = self.clock() + self.cfg.behavior.switch_grace_s + getattr(self.adapter, "transition_s", 0.0)
             except Exception as exc:  # noqa: BLE001
                 msg = f"切換到「{target}」失敗：{exc}"
                 log.error(msg)
@@ -128,6 +132,14 @@ class Runner:
             return []
 
         program = self.adapter.program()
+        if self._pending_target is not None:
+            if program == self._pending_target or self.clock() >= self._grace_until:
+                if program != self._pending_target:
+                    log.warning("送出切換到「%s」後，Program 仍是「%s」", self._pending_target, program)
+                self._pending_target = None
+            else:
+                # 轉場中：軟體可能還回報舊畫面，先當作已經切過去，避免誤判成導播手動切走
+                program = self._pending_target
         if self.cfg.behavior.dry_run and self.detector.state == State.FALLBACK:
             # 演練模式不會真的切換，假裝 Program 已經在備援，讓狀態機照常運作
             program = self.adapter.fallback_name
