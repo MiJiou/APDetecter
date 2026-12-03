@@ -128,6 +128,55 @@ def cmd_outputs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_active_streams(adapter) -> list[str]:
+    from .adapters.obs import MAIN_STREAM_OUTPUTS, is_stream_output
+
+    names = []
+    for o in adapter.list_outputs():
+        name, kind = o.get("outputName", ""), o.get("outputKind", "")
+        if o.get("outputActive") and (name in MAIN_STREAM_OUTPUTS or is_stream_output(name, kind)):
+            names.append(name)
+    print("  正在推流：" + ("、".join(names) if names else "（沒有）"))
+    return names
+
+
+def cmd_stop_streams(args: argparse.Namespace) -> int:
+    import time
+
+    cfg = load_config(args.config)
+    adapter = make_adapter(cfg)
+    try:
+        if cfg.target == "obs":
+            print("中斷前：")
+            if not _print_active_streams(adapter):
+                print("目前沒有正在推流的串流，請先開始一個測試串流再執行。")
+                return 1
+            print("  （錄影、虛擬攝影機不會被停）")
+        else:
+            print("vMix：會停止所有串流通道。")
+        if not args.yes:
+            ans = input("⚠️ 確定要中斷上面這些串流嗎？串流停掉就接不回來。輸入 yes 確認：").strip().lower()
+            if ans != "yes":
+                print("已取消，沒有中斷任何串流。")
+                return 1
+        stopped = adapter.stop_streams()
+        print("已送出中斷：" + ("、".join(stopped) if stopped else "（沒有）"))
+        if cfg.target == "obs":
+            time.sleep(2)
+            print("中斷後（2 秒後檢查）：")
+            remaining = _print_active_streams(adapter)
+            if remaining:
+                print("⚠️ 上面這些還在推流，程式停不掉，請截圖回報。")
+                return 1
+            print("✅ 全部串流都已中斷。")
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        print(f"中斷失敗：{exc}")
+        return 1
+    finally:
+        adapter.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="apdetecter", description="AP 訊號異常自動切換場景")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -150,8 +199,14 @@ def main(argv: list[str] | None = None) -> int:
     po = sub.add_parser("outputs", help="列出 OBS 所有輸出與是否會被「中斷串流」停止（診斷用，不會停止任何東西）")
     po.add_argument("-c", "--config", default="config.yaml")
 
+    ps = sub.add_parser("stop-streams", help="立刻中斷所有串流一次（測試用，會先列出並要求確認）")
+    ps.add_argument("-c", "--config", default="config.yaml")
+    ps.add_argument("--yes", action="store_true", help="不詢問直接中斷")
+
     args = p.parse_args(argv)
 
+    if args.cmd == "stop-streams":
+        return cmd_stop_streams(args)
     if args.cmd == "capture":
         return cmd_capture(args)
     if args.cmd == "outputs":

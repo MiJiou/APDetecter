@@ -166,6 +166,12 @@ behavior:
   python -m apdetecter outputs -c config.yaml
   ```
 
+- 想實際測試中斷（會先列出要停的串流並要求輸入 yes 確認，請用測試串流）：
+
+  ```bat
+  python -m apdetecter stop-streams -c config.yaml
+  ```
+
 ## 背景執行（沒有視窗）
 
 | 檔案 | 用途 |

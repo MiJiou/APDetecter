@@ -432,3 +432,16 @@ def test_vmix_stop_streams(tmp_path):
         assert fake.calls[-1] == {"Function": "StopStreaming"}
     finally:
         fake.close()
+
+
+def test_cli_stop_streams(fake_obs, tmp_path, capsys):
+    from apdetecter.__main__ import main
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f'target: obs\nobs:\n  port: {fake_obs.port}\n  password: "{FakeOBS.PASSWORD}"\n', encoding="utf-8")
+    assert main(["stop-streams", "-c", str(cfg), "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "全部串流都已中斷" in out
+    assert active_outputs(fake_obs) == {"adv_file_output", "virtualcam_output"}
+    # 沒有串流時不會亂停
+    assert main(["stop-streams", "-c", str(cfg), "--yes"]) == 1
