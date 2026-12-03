@@ -257,7 +257,18 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _utf8_stdio() -> None:
+    """Windows 上輸出被導向（不是主控台視窗）時預設用 cp1252，印中文會當掉，一律改成 UTF-8。"""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     p = argparse.ArgumentParser(prog="apdetecter", description="AP 訊號異常自動切換場景")
     sub = p.add_subparsers(dest="cmd", required=True)
 
